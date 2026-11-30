@@ -1,0 +1,359 @@
+import { useState, type FormEvent } from 'react';
+import { X, Upload, Copy, Check } from 'lucide-react';
+import { chartApi, resizeImageFileToDataUrl } from '../lib/api';
+import type { ChartSong, UserProfile, WeeklyQuota } from '../types/chart';
+
+interface SubmitSongModalProps {
+  open: boolean;
+  user: UserProfile | null;
+  quota: WeeklyQuota | null;
+  onClose: () => void;
+  onRequireAuth: () => void;
+  onSubmitted: (song: ChartSong, quota: WeeklyQuota) => void;
+}
+
+const GENRES = [
+  'PNG Contemporary',
+  'Island Reggae',
+  'Tok Pisin Hip-Hop',
+  'Highlands Soul',
+  'Coastal Acoustic',
+  'Pacific R&B',
+  'PNG Afro-Fusion',
+  'Gospel Fusion',
+  'Roots Reggae',
+  'Folk Rock',
+];
+
+const PROVINCES = [
+  'NCD · Port Moresby',
+  'Morobe',
+  'Western Highlands',
+  'Eastern Highlands',
+  'East New Britain',
+  'West New Britain',
+  'Madang',
+  'East Sepik',
+  'West Sepik',
+  'Milne Bay',
+  'Central Province',
+  'Simbu',
+  'New Ireland',
+  'Manus',
+  'Bougainville',
+  'Northern (Oro)',
+  'Southern Highlands',
+  'Enga',
+  'Hela',
+  'Gulf',
+  'Western Province',
+  'Jiwaka',
+];
+
+export function SubmitSongModal({
+  open,
+  user,
+  quota,
+  onClose,
+  onRequireAuth,
+  onSubmitted,
+}: SubmitSongModalProps) {
+  const [title, setTitle] = useState('');
+  const [artist, setArtist] = useState('');
+  const [genre, setGenre] = useState(GENRES[0]);
+  const [province, setProvince] = useState(PROVINCES[0]);
+  const [audioPreviewUrl, setAudioPreviewUrl] = useState('');
+  const [coverUrl, setCoverUrl] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [createdSong, setCreatedSong] = useState<ChartSong | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  if (!open) return null;
+
+  const remainingSubmissions = quota
+    ? Math.max(0, quota.submissionsLimit - quota.submissionsUsed)
+    : 1;
+
+  async function handleCoverUpload(files: FileList | null) {
+    const file = files?.[0];
+    if (!file) return;
+    try {
+      const resized = await resizeImageFileToDataUrl(file, 320);
+      setCoverUrl(resized);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to process cover image.');
+    }
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!user) {
+      onRequireAuth();
+      return;
+    }
+
+    setError(null);
+    setSubmitting(true);
+    try {
+      const res = await chartApi.submitSong({
+        title,
+        artist,
+        genre,
+        province,
+        audioPreviewUrl,
+        coverUrl,
+      });
+      setCreatedSong(res.song);
+      onSubmitted(res.song, res.quota);
+      setTitle('');
+      setArtist('');
+      setAudioPreviewUrl('');
+      setCoverUrl('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to submit song.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function handleCopySongLink() {
+    if (!createdSong) return;
+    const url = `${window.location.origin}/?song=${encodeURIComponent(createdSong.id)}`;
+    navigator.clipboard.writeText(url).then(() => {
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    });
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="submit-song-title"
+    >
+      <div className="w-full max-w-lg bg-white text-[#0B0D0C] border border-[#0B0D0C] overflow-hidden">
+        <div className="flex items-center justify-between px-6 py-4 bg-[#0B0D0C] text-white">
+          <h2 id="submit-song-title" className="font-display text-2xl font-bold tracking-tight">
+            Submit a Song to the Chart
+          </h2>
+          <button
+            type="button"
+            onClick={() => {
+              setCreatedSong(null);
+              onClose();
+            }}
+            aria-label="Close submission modal"
+            className="p-2 text-white/80 hover:text-white transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="p-6 space-y-5 max-h-[85vh] overflow-y-auto">
+          {createdSong ? (
+            <div className="space-y-4">
+              <div className="p-4 bg-[#007A33]/10 border border-[#007A33] text-[#0B0D0C]">
+                <p className="text-sm font-bold text-[#007A33]">
+                  Track Registered in the Chart System
+                </p>
+                <p className="mt-1 text-base font-bold">
+                  {createdSong.title} — {createdSong.artist}
+                </p>
+                <p className="mt-2 text-sm text-neutral-700 leading-relaxed">
+                  Your song has been placed in the hidden Top 100 pool. As fans vote using search or
+                  your direct vote link, it will enter Hit Predictions (21st–25th) and then the Top
+                  20 Chart.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  readOnly
+                  value={`${window.location.origin}/?song=${createdSong.id}`}
+                  className="flex-1 px-3 py-2 border border-neutral-300 text-xs font-mono-tabular bg-neutral-50"
+                />
+                <button
+                  type="button"
+                  onClick={handleCopySongLink}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#0B0D0C] text-white text-xs font-semibold hover:bg-neutral-800 whitespace-nowrap shrink-0 min-h-[40px]"
+                >
+                  {copiedLink ? <Check className="w-4 h-4 text-[#22c55e]" /> : <Copy className="w-4 h-4" />}
+                  <span>{copiedLink ? 'Copied' : 'Copy Vote Link'}</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCreatedSong(null);
+                  onClose();
+                }}
+                className="w-full py-2.5 px-4 bg-[#007A33] text-white text-sm font-bold hover:bg-[#006228] transition-colors"
+              >
+                Done
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center justify-between text-xs text-neutral-600 border-b border-neutral-200 pb-3">
+                <span>
+                  {user
+                    ? `Weekly Allowance: ${quota?.submissionsUsed ?? 0} of ${quota?.submissionsLimit ?? 1} used`
+                    : 'Sign in with Gmail to submit 1 song per week'}
+                </span>
+                <span className="font-mono-tabular font-semibold text-[#007A33]">
+                  {user?.isProTier ? 'Pro Tier · 3/week' : 'Standard · 1/week'}
+                </span>
+              </div>
+
+              {error && (
+                <div className="p-3 bg-[#CE1126]/10 border border-[#CE1126] text-sm text-[#CE1126] font-medium">
+                  {error}
+                </div>
+              )}
+
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="song-title" className="block text-sm font-semibold mb-1.5">
+                      Song Title
+                    </label>
+                    <input
+                      id="song-title"
+                      type="text"
+                      required
+                      maxLength={100}
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder="e.g. Garamut Sunrise"
+                      className="w-full px-3.5 py-2.5 border border-neutral-300 text-sm focus:outline-none focus:border-[#0B0D0C]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="song-artist" className="block text-sm font-semibold mb-1.5">
+                      Artist / Band
+                    </label>
+                    <input
+                      id="song-artist"
+                      type="text"
+                      required
+                      maxLength={80}
+                      value={artist}
+                      onChange={(e) => setArtist(e.target.value)}
+                      placeholder="e.g. Tari Collective"
+                      className="w-full px-3.5 py-2.5 border border-neutral-300 text-sm focus:outline-none focus:border-[#0B0D0C]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="song-genre" className="block text-sm font-semibold mb-1.5">
+                      Genre
+                    </label>
+                    <select
+                      id="song-genre"
+                      value={genre}
+                      onChange={(e) => setGenre(e.target.value)}
+                      className="w-full px-3.5 py-2.5 border border-neutral-300 text-sm bg-white focus:outline-none focus:border-[#0B0D0C]"
+                    >
+                      {GENRES.map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="song-province" className="block text-sm font-semibold mb-1.5">
+                      Province / Region
+                    </label>
+                    <select
+                      id="song-province"
+                      value={province}
+                      onChange={(e) => setProvince(e.target.value)}
+                      className="w-full px-3.5 py-2.5 border border-neutral-300 text-sm bg-white focus:outline-none focus:border-[#0B0D0C]"
+                    >
+                      {PROVINCES.map((p) => (
+                        <option key={p} value={p}>
+                          {p}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="song-link" className="block text-sm font-semibold mb-1.5">
+                    Listen / Stream Link (Optional)
+                  </label>
+                  <input
+                    id="song-link"
+                    type="url"
+                    value={audioPreviewUrl}
+                    onChange={(e) => setAudioPreviewUrl(e.target.value)}
+                    placeholder="https://youtube.com/... or SoundCloud / Audiomack URL"
+                    className="w-full px-3.5 py-2.5 border border-neutral-300 text-sm focus:outline-none focus:border-[#0B0D0C]"
+                  />
+                </div>
+
+                <div>
+                  <span className="block text-sm font-semibold mb-1.5">
+                    Single Cover Art (Optional)
+                  </span>
+                  <div className="flex items-center gap-3">
+                    {coverUrl && (
+                      <img
+                        src={coverUrl}
+                        alt="Uploaded single cover"
+                        referrerPolicy="no-referrer"
+                        className="w-12 h-12 object-cover border border-neutral-300"
+                      />
+                    )}
+                    <label className="inline-flex items-center gap-2 px-3.5 py-2 border border-neutral-300 text-xs font-semibold cursor-pointer hover:bg-neutral-50">
+                      <Upload className="w-4 h-4" />
+                      <span>{coverUrl ? 'Replace Cover Image' : 'Upload Cover Image'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handleCoverUpload(e.target.files)}
+                        className="sr-only"
+                      />
+                    </label>
+                    {coverUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setCoverUrl('')}
+                        className="text-xs text-neutral-500 hover:text-[#CE1126]"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting || (user !== null && remainingSubmissions === 0)}
+                  className="w-full py-3 px-6 bg-[#007A33] hover:bg-[#006228] disabled:opacity-50 text-white text-sm font-bold tracking-wide transition-colors min-h-[44px]"
+                >
+                  {!user
+                    ? 'Sign In with Gmail to Submit'
+                    : remainingSubmissions === 0
+                    ? 'Weekly Submission Limit Reached'
+                    : submitting
+                    ? 'Submitting Track...'
+                    : 'Submit Track to Chart Pool'}
+                </button>
+              </form>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

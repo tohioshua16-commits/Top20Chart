@@ -1,0 +1,6 @@
+{
+  "name": "PNG TOP 20 MUSIC CHART",
+  "description": "Official fan-voted Papua New Guinea Top 20 Music Chart, Hit Predictions (21-25), song submissions, and referral rewards.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

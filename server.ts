@@ -1,0 +1,221 @@
+import 'dotenv/config';
+import express, { type Request, type Response } from 'express';
+import fs from 'fs';
+import path from 'path';
+import { chartStore, verifySessionToken } from './server/store.ts';
+
+const app = express();
+const PORT = Number(process.env.PORT) || 3000;
+const isProduction = process.env.NODE_ENV === 'production';
+
+app.use(express.json({ limit: '1mb' }));
+
+function extractToken(req: Request): string | undefined {
+  const auth = req.headers.authorization;
+  if (auth && auth.startsWith('Bearer ')) {
+    return auth.slice(7).trim();
+  }
+  const cookieHeader = req.headers.cookie;
+  if (cookieHeader) {
+    const match = cookieHeader
+      .split(';')
+      .map((part) => part.trim())
+      .find((part) => part.startsWith('png_chart_session='));
+    if (match) {
+      return decodeURIComponent(match.split('=')[1] || '');
+    }
+  }
+  return undefined;
+}
+
+function getAuthenticatedUserId(req: Request): string | null {
+  return verifySessionToken(extractToken(req));
+}
+
+function setSessionCookie(res: Response, token: string) {
+  res.cookie('png_chart_session', token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    maxAge: 1000 * 60 * 60 * 24 * 30,
+    path: '/',
+  });
+}
+
+// Health check
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true });
+});
+
+// Public chart endpoint: returns ONLY Top 20 (#1-#20) and Hit Predictions (#21-#25)
+// Ranks #26-#100 remain hidden in the backend pool.
+app.get('/api/charts', (_req, res) => {
+  res.json(chartStore.getPublicCharts());
+});
+
+// Search active tracks (lets fans vote for submitted tracks in the hidden Top 100 without exposing hidden ranks)
+app.get('/api/songs/search', (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q : '';
+  res.json({ songs: chartStore.searchSongs(q) });
+});
+
+// Single song lookup (used for shareable direct vote links)
+app.get('/api/songs/:id', (req, res) => {
+  const song = chartStore.getSongById(req.params.id);
+  if (!song) {
+    res.status(404).json({ error: 'Song not found on the chart.' });
+    return;
+  }
+  res.json({ song });
+});
+
+// Register Gmail account
+app.post('/api/auth/register', (req, res) => {
+  try {
+    const { email, password, username, avatarUrl, inviteCode } = req.body || {};
+    const result = chartStore.registerUser({
+      email: String(email || ''),
+      password: String(password || ''),
+      username: String(username || ''),
+      avatarUrl: typeof avatarUrl === 'string' ? avatarUrl : '',
+      inviteCode: typeof inviteCode === 'string' ? inviteCode : undefined,
+    });
+    setSessionCookie(res, result.token);
+    res.status(201).json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to create account.';
+    res.status(400).json({ error: message });
+  }
+});
+
+// Sign in with Gmail account
+app.post('/api/auth/login', (req, res) => {
+  try {
+    const { email, password } = req.body || {};
+    const result = chartStore.loginUser({
+      email: String(email || ''),
+      password: String(password || ''),
+    });
+    setSessionCookie(res, result.token);
+    res.json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to sign in.';
+    res.status(401).json({ error: message });
+  }
+});
+
+// Logout
+app.post('/api/auth/logout', (_req, res) => {
+  res.clearCookie('png_chart_session', { path: '/' });
+  res.json({ ok: true });
+});
+
+// Current authenticated session
+app.get('/api/auth/me', (req, res) => {
+  const userId = getAuthenticatedUserId(req);
+  if (!userId) {
+    res.status(401).json({ error: 'Not signed in.' });
+    return;
+  }
+  const session = chartStore.getUserById(userId);
+  if (!session) {
+    res.status(401).json({ error: 'Session expired.' });
+    return;
+  }
+  res.json(session);
+});
+
+// Update profile (username & profile picture)
+app.put('/api/profile', (req, res) => {
+  const userId = getAuthenticatedUserId(req);
+  if (!userId) {
+    res.status(401).json({ error: 'Sign in with Gmail to update your profile.' });
+    return;
+  }
+  try {
+    const { username, avatarUrl } = req.body || {};
+    const updated = chartStore.updateProfile(userId, { username, avatarUrl });
+    res.json(updated);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to update profile.';
+    res.status(400).json({ error: message });
+  }
+});
+
+// Submit a song (enters hidden Top 100 pool)
+app.post('/api/songs', (req, res) => {
+  const userId = getAuthenticatedUserId(req);
+  if (!userId) {
+    res.status(401).json({ error: 'Please sign in with Gmail before submitting a song.' });
+    return;
+  }
+  try {
+    const { title, artist, genre, province, audioPreviewUrl, coverUrl } = req.body || {};
+    const result = chartStore.submitSong(userId, {
+      title: String(title || ''),
+      artist: String(artist || ''),
+      genre: String(genre || ''),
+      province: String(province || ''),
+      audioPreviewUrl: typeof audioPreviewUrl === 'string' ? audioPreviewUrl : '',
+      coverUrl: typeof coverUrl === 'string' ? coverUrl : '',
+    });
+    res.status(201).json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to submit song.';
+    res.status(400).json({ error: message });
+  }
+});
+
+// Cast a fan vote for a song
+app.post('/api/songs/:id/vote', (req, res) => {
+  const userId = getAuthenticatedUserId(req);
+  if (!userId) {
+    res.status(401).json({ error: 'Please sign in with Gmail to vote.' });
+    return;
+  }
+  try {
+    const result = chartStore.castVote(userId, req.params.id);
+    res.json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to cast vote.';
+    res.status(400).json({ error: message });
+  }
+});
+
+// Get referral history
+app.get('/api/referrals', (req, res) => {
+  const userId = getAuthenticatedUserId(req);
+  if (!userId) {
+    res.status(401).json({ error: 'Sign in with Gmail to view referrals.' });
+    return;
+  }
+  res.json({ referrals: chartStore.getReferrals(userId) });
+});
+
+async function startServer() {
+  if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      const indexHtml = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexHtml)) {
+        res.sendFile(indexHtml);
+      } else {
+        res.status(404).send('Build output not found.');
+      }
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`PNG TOP 20 MUSIC CHART server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();

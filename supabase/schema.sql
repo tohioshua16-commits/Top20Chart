@@ -1,0 +1,441 @@
+-- PNG TOP 20 MUSIC CHART - Complete Supabase PostgreSQL Schema, RLS & RPC Functions
+-- Paste and Run this entire file in Supabase Dashboard -> SQL Editor -> New query.
+
+create extension if not exists "pgcrypto";
+
+-- 1. User Profiles (Gmail-authenticated via Google OAuth)
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  email text not null unique check (email ~* '^[a-z0-9._%+-]+@gmail\.com$'),
+  username text not null unique check (char_length(username) between 3 and 24),
+  avatar_url text not null default '',
+  points integer not null default 0 check (points >= 0),
+  invite_code text not null unique,
+  invited_by uuid references public.profiles(id) on delete set null,
+  invited_count integer not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 2. Submitted Songs (Top 100 pool -> Hit Predictions 21-25 -> Top 20)
+create table if not exists public.songs (
+  id uuid primary key default gen_random_uuid(),
+  title text not null check (char_length(title) between 1 and 100),
+  artist text not null check (char_length(artist) between 1 and 80),
+  genre text not null check (char_length(genre) between 2 and 40),
+  province text not null check (char_length(province) between 2 and 60),
+  cover_url text not null default '',
+  audio_preview_url text not null default '',
+  cover_variant integer not null default 0,
+  submitted_by uuid references public.profiles(id) on delete set null,
+  week_key text not null,
+  votes_count integer not null default 1 check (votes_count >= 0),
+  previous_rank integer,
+  peak_rank integer not null default 100,
+  weeks_on_chart integer not null default 1,
+  status text not null default 'active' check (status in ('active', 'archived')),
+  created_at timestamptz not null default now()
+);
+
+-- 3. Weekly Fan Votes
+create table if not exists public.votes (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  song_id uuid not null references public.songs(id) on delete cascade,
+  week_key text not null,
+  created_at timestamptz not null default now(),
+  unique (user_id, song_id, week_key)
+);
+
+-- 4. Referral Rewards Ledger
+create table if not exists public.referrals (
+  id uuid primary key default gen_random_uuid(),
+  inviter_id uuid not null references public.profiles(id) on delete cascade,
+  invited_id uuid not null unique references public.profiles(id) on delete cascade,
+  invited_username text not null default 'fan',
+  points_awarded integer not null default 250,
+  created_at timestamptz not null default now()
+);
+
+-- Enable Row Level Security
+alter table public.profiles enable row level security;
+alter table public.songs enable row level security;
+alter table public.votes enable row level security;
+alter table public.referrals enable row level security;
+
+-- Profiles policies
+drop policy if exists "Users can view their own profile" on public.profiles;
+create policy "Users can view their own profile"
+  on public.profiles for select
+  using (auth.uid() = id);
+
+drop policy if exists "Users can insert their own profile" on public.profiles;
+create policy "Users can insert their own profile"
+  on public.profiles for insert
+  with check (auth.uid() = id);
+
+drop policy if exists "Users can update their own username and avatar" on public.profiles;
+create policy "Users can update their own username and avatar"
+  on public.profiles for update
+  using (auth.uid() = id)
+  with check (auth.uid() = id);
+
+-- Songs policies (users can view songs they submitted this week for quota tracking)
+drop policy if exists "Users can view own submitted songs" on public.songs;
+create policy "Users can view own submitted songs"
+  on public.songs for select
+  using (auth.uid() = submitted_by);
+
+-- Votes policies
+drop policy if exists "Users can read their own votes" on public.votes;
+create policy "Users can read their own votes"
+  on public.votes for select
+  using (auth.uid() = user_id);
+
+-- Referrals policies
+drop policy if exists "Users can read their own referrals" on public.referrals;
+create policy "Users can read their own referrals"
+  on public.referrals for select
+  using (auth.uid() = inviter_id);
+
+-- Helper: ISO Week Key (YYYY-Www)
+create or replace function public.current_week_key()
+returns text
+language sql
+stable
+as $$
+  select to_char(timezone('UTC', now()), 'IYYY-"W"IW');
+$$;
+
+-- Public Chart View: ONLY exposes Top 20 (1..20) and Hit Predictions (21..25).
+-- Ranks 26..100 stay hidden from public chart listings!
+create or replace function public.get_public_charts()
+returns jsonb
+language sql
+security definer
+as $$
+  with ranked as (
+    select
+      s.id,
+      s.title,
+      s.artist,
+      s.genre,
+      s.province,
+      s.cover_url,
+      s.audio_preview_url,
+      s.cover_variant,
+      s.votes_count,
+      s.previous_rank,
+      s.peak_rank,
+      s.weeks_on_chart,
+      s.created_at,
+      row_number() over (order by s.votes_count desc, s.created_at asc) as rank
+    from public.songs s
+    where s.status = 'active'
+    limit 100
+  ),
+  totals as (
+    select
+      count(*)::integer as total_active,
+      coalesce(sum(votes_count), 0)::integer as total_votes
+    from ranked
+  )
+  select jsonb_build_object(
+    'top20', coalesce((select jsonb_agg(r order by r.rank) from ranked r where r.rank <= 20), '[]'::jsonb),
+    'hitPredictions', coalesce((select jsonb_agg(r order by r.rank) from ranked r where r.rank between 21 and 25), '[]'::jsonb),
+    'totalActiveTracks', (select total_active from totals),
+    'totalVotesCast', (select total_votes from totals),
+    'weekKey', public.current_week_key()
+  );
+$$;
+
+-- Search Songs across Top 100 pool WITHOUT leaking hidden ranks (> 25)
+create or replace function public.search_chart_songs(search_query text default '')
+returns table (
+  id uuid,
+  rank integer,
+  chart_zone text,
+  title text,
+  artist text,
+  genre text,
+  province text,
+  cover_url text,
+  audio_preview_url text,
+  cover_variant integer,
+  votes_count integer,
+  previous_rank integer,
+  peak_rank integer,
+  weeks_on_chart integer,
+  created_at timestamptz
+)
+language sql
+security definer
+as $$
+  with ranked as (
+    select
+      s.*,
+      row_number() over (order by s.votes_count desc, s.created_at asc) as pos
+    from public.songs s
+    where s.status = 'active'
+    limit 100
+  )
+  select
+    r.id,
+    case when r.pos <= 25 then r.pos::integer else null end as rank,
+    case
+      when r.pos <= 20 then 'top20'
+      when r.pos <= 25 then 'hit_predictions'
+      else 'rising'
+    end as chart_zone,
+    r.title,
+    r.artist,
+    r.genre,
+    r.province,
+    r.cover_url,
+    r.audio_preview_url,
+    r.cover_variant,
+    r.votes_count,
+    case when r.pos <= 25 then r.previous_rank else null end as previous_rank,
+    r.peak_rank,
+    r.weeks_on_chart,
+    r.created_at
+  from ranked r
+  where search_query = ''
+     or r.title ilike '%' || search_query || '%'
+     or r.artist ilike '%' || search_query || '%'
+     or r.genre ilike '%' || search_query || '%'
+     or r.province ilike '%' || search_query || '%'
+  order by r.pos asc
+  limit 25;
+$$;
+
+-- Lookup a single song by ID (for direct vote links) without leaking hidden rank > 25
+create or replace function public.get_chart_song(target_song_id uuid)
+returns table (
+  id uuid,
+  rank integer,
+  chart_zone text,
+  title text,
+  artist text,
+  genre text,
+  province text,
+  cover_url text,
+  audio_preview_url text,
+  cover_variant integer,
+  votes_count integer,
+  previous_rank integer,
+  peak_rank integer,
+  weeks_on_chart integer,
+  created_at timestamptz
+)
+language sql
+security definer
+as $$
+  with ranked as (
+    select
+      s.*,
+      row_number() over (order by s.votes_count desc, s.created_at asc) as pos
+    from public.songs s
+    where s.status = 'active'
+    limit 100
+  )
+  select
+    r.id,
+    case when r.pos <= 25 then r.pos::integer else null end as rank,
+    case
+      when r.pos <= 20 then 'top20'
+      when r.pos <= 25 then 'hit_predictions'
+      else 'rising'
+    end as chart_zone,
+    r.title,
+    r.artist,
+    r.genre,
+    r.province,
+    r.cover_url,
+    r.audio_preview_url,
+    r.cover_variant,
+    r.votes_count,
+    case when r.pos <= 25 then r.previous_rank else null end as previous_rank,
+    r.peak_rank,
+    r.weeks_on_chart,
+    r.created_at
+  from ranked r
+  where r.id = target_song_id;
+$$;
+
+-- Atomic Weekly Vote Enforcement (2/week standard, 5/week at 1000+ points)
+create or replace function public.cast_chart_vote(target_song_id uuid)
+returns jsonb
+language plpgsql
+security definer
+as $$
+declare
+  uid uuid := auth.uid();
+  wk text := public.current_week_key();
+  user_points integer;
+  vote_limit integer;
+  used_votes integer;
+begin
+  if uid is null then
+    raise exception 'Sign in with Gmail to vote.';
+  end if;
+
+  select points into user_points from public.profiles where id = uid;
+  if user_points is null then
+    raise exception 'Complete your profile before voting.';
+  end if;
+
+  vote_limit := case when user_points >= 1000 then 5 else 2 end;
+
+  select count(*) into used_votes
+  from public.votes
+  where user_id = uid and week_key = wk;
+
+  if used_votes >= vote_limit then
+    raise exception 'Weekly vote limit reached (% / %).', used_votes, vote_limit;
+  end if;
+
+  insert into public.votes (user_id, song_id, week_key)
+  values (uid, target_song_id, wk);
+
+  update public.songs
+  set votes_count = votes_count + 1
+  where id = target_song_id and status = 'active';
+
+  return public.get_public_charts();
+end;
+$$;
+
+-- Atomic Weekly Song Submission (1/week standard, 3/week at 1000+ points)
+create or replace function public.submit_chart_song(
+  p_title text,
+  p_artist text,
+  p_genre text,
+  p_province text,
+  p_audio_preview_url text default '',
+  p_cover_url text default ''
+)
+returns uuid
+language plpgsql
+security definer
+as $$
+declare
+  uid uuid := auth.uid();
+  wk text := public.current_week_key();
+  user_points integer;
+  sub_limit integer;
+  used_subs integer;
+  new_song_id uuid;
+begin
+  if uid is null then
+    raise exception 'Sign in with Gmail to submit a song.';
+  end if;
+
+  select points into user_points from public.profiles where id = uid;
+  if user_points is null then
+    raise exception 'Complete your profile before submitting a song.';
+  end if;
+
+  sub_limit := case when user_points >= 1000 then 3 else 1 end;
+
+  select count(*) into used_subs
+  from public.songs
+  where submitted_by = uid and week_key = wk;
+
+  if used_subs >= sub_limit then
+    raise exception 'Weekly submission limit reached (% / %).', used_subs, sub_limit;
+  end if;
+
+  insert into public.songs (
+    title, artist, genre, province, audio_preview_url, cover_url, submitted_by, week_key
+  )
+  values (
+    trim(p_title), trim(p_artist), trim(p_genre), trim(p_province),
+    coalesce(trim(p_audio_preview_url), ''), coalesce(p_cover_url, ''), uid, wk
+  )
+  returning id into new_song_id;
+
+  return new_song_id;
+end;
+$$;
+
+-- Redeem Referral Code (+250 pts to inviter)
+create or replace function public.redeem_invite_code(code text)
+returns void
+language plpgsql
+security definer
+as $$
+declare
+  uid uuid := auth.uid();
+  inviter uuid;
+  invited_name text;
+begin
+  if uid is null or trim(code) = '' then
+    return;
+  end if;
+
+  select id into inviter
+  from public.profiles
+  where upper(invite_code) = upper(trim(code)) and id <> uid;
+
+  if inviter is null then
+    return;
+  end if;
+
+  select username into invited_name from public.profiles where id = uid;
+
+  insert into public.referrals (inviter_id, invited_id, invited_username, points_awarded)
+  values (inviter, uid, coalesce(invited_name, 'fan'), 250)
+  on conflict (invited_id) do nothing;
+
+  if found then
+    update public.profiles
+    set points = points + 250, invited_count = invited_count + 1
+    where id = inviter;
+
+    update public.profiles
+    set invited_by = inviter
+    where id = uid and invited_by is null;
+  end if;
+end;
+$$;
+
+-- Seed initial 30 tracks only if songs table is empty
+do $$
+begin
+  if not exists (select 1 from public.songs limit 1) then
+    insert into public.songs (title, artist, genre, province, cover_variant, week_key, votes_count, previous_rank, peak_rank, weeks_on_chart)
+    values
+      ('Kundu Heartbeat', 'Jaro & The Garamut Collective', 'PNG Contemporary', 'NCD · Port Moresby', 0, '2026-W01', 1842, 2, 1, 9),
+      ('Highlands Rain', 'Meri Kuman', 'Highlands Soul', 'Western Highlands', 1, '2026-W01', 1715, 1, 1, 12),
+      ('Moresby Midnight', 'Boma Kila', 'Tok Pisin Hip-Hop', 'NCD · Port Moresby', 2, '2026-W01', 1590, 5, 3, 6),
+      ('Coral Horizon', 'Talaia Acoustic', 'Coastal Acoustic', 'Milne Bay', 3, '2026-W01', 1468, 3, 2, 11),
+      ('Rabaul Rising', 'Tolai Brass & Roots', 'Island Reggae', 'East New Britain', 4, '2026-W01', 1384, 6, 5, 8),
+      ('Lae City Lights', 'Morobe Flow', 'PNG Afro-Fusion', 'Morobe', 5, '2026-W01', 1295, 4, 4, 10),
+      ('Sepik Drift', 'Wewak Voices', 'Pacific R&B', 'East Sepik', 0, '2026-W01', 1210, 9, 7, 5),
+      ('Bird of Paradise', 'Nadia Tau', 'Neo-Soul', 'Central Province', 1, '2026-W01', 1154, 7, 6, 7),
+      ('Kokoda Dawn', 'Oro Sons', 'Folk Rock', 'Northern (Oro)', 2, '2026-W01', 1088, null, 9, 1),
+      ('Madang Breeze', 'Kalibobo Sound', 'Island Reggae', 'Madang', 3, '2026-W01', 1024, 8, 5, 14),
+      ('Goroka Morning', 'Asaro Strings', 'Acoustic Fusion', 'Eastern Highlands', 4, '2026-W01', 965, 12, 11, 4),
+      ('Kavieng Tide', 'Nusa Island Band', 'Island Pop', 'New Ireland', 5, '2026-W01', 912, 10, 8, 9),
+      ('Waigani Hustle', 'Kone & Yung T', 'Tok Pisin Hip-Hop', 'NCD · Port Moresby', 0, '2026-W01', 864, 15, 13, 3),
+      ('Bougainville Gold', 'Buka Roots Crew', 'Roots Reggae', 'Bougainville', 1, '2026-W01', 819, 11, 10, 6),
+      ('Hagen Mist', 'Kuk Heritage', 'PNG Contemporary', 'Western Highlands', 2, '2026-W01', 775, 14, 14, 5),
+      ('Manus Blue', 'Lorengau Collective', 'Coastal Acoustic', 'Manus', 3, '2026-W01', 730, 17, 16, 4),
+      ('Singsing Anthem', 'Simbu Harmony', 'Gospel Fusion', 'Simbu', 4, '2026-W01', 688, 13, 12, 8),
+      ('Ela Beach Sunset', 'Vani & Kora', 'Pacific R&B', 'NCD · Port Moresby', 5, '2026-W01', 642, 19, 18, 2),
+      ('Fly River Echo', 'Daru Delta', 'Island Reggae', 'Western Province', 0, '2026-W01', 595, 16, 15, 7),
+      ('Kimbe Bay', 'Talasea Waves', 'Island Pop', 'West New Britain', 1, '2026-W01', 548, 18, 17, 6),
+      ('Alotau Firelight', 'Samarai Keys', 'PNG Afro-Fusion', 'Milne Bay', 2, '2026-W01', 512, 23, 21, 2),
+      ('Vanimo Swell', 'Sandaun Surf', 'Coastal Acoustic', 'West Sepik', 3, '2026-W01', 486, 24, 22, 2),
+      ('Tari Ridge', 'Hela Voices', 'Highlands Soul', 'Hela', 4, '2026-W01', 459, 21, 21, 3),
+      ('Popondetta Groove', 'Iga Boys', 'Tok Pisin Hip-Hop', 'Northern (Oro)', 5, '2026-W01', 432, null, 24, 1),
+      ('Kerema Sunset', 'Gulf Coast Choir', 'Gospel Fusion', 'Gulf', 0, '2026-W01', 408, 25, 25, 2),
+      ('Kundiawa Stars', 'Chimbu Electric', 'PNG Contemporary', 'Simbu', 1, '2026-W01', 380, null, 26, 1),
+      ('Kokopo Drumline', 'Gazelle Crew', 'Island Reggae', 'East New Britain', 2, '2026-W01', 345, null, 27, 1),
+      ('Wabag Valley', 'Enga Strings', 'Acoustic Fusion', 'Enga', 3, '2026-W01', 310, null, 28, 1),
+      ('Mendi Cold Nights', 'SHP Collective', 'Pacific R&B', 'Southern Highlands', 4, '2026-W01', 275, null, 29, 1),
+      ('Konedobu Bounce', 'Lani Beats', 'Tok Pisin Hip-Hop', 'NCD · Port Moresby', 5, '2026-W01', 240, null, 30, 1);
+  end if;
+end $$;
+
