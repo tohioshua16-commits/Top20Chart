@@ -30,9 +30,19 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
     headers,
   });
 
-  const data = await res.json().catch(() => ({}));
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(
+      'Chart backend unavailable. On Netlify, add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in Environment variables and redeploy.'
+    );
+  }
+
+  const data = await res.json().catch(() => {
+    throw new Error('Invalid JSON response from chart server.');
+  });
+
   if (!res.ok) {
-    throw new Error(data.error || 'Request failed. Please try again.');
+    throw new Error((data as { error?: string }).error || 'Request failed. Please try again.');
   }
   return data as T;
 }

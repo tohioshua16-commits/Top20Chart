@@ -10,6 +10,7 @@ import {
   Share2,
 } from 'lucide-react';
 import { chartApi } from './lib/api';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { CoverArt } from './components/CoverArt';
 import { AuthModal } from './components/AuthModal';
 import { SubmitSongModal } from './components/SubmitSongModal';
@@ -95,7 +96,27 @@ export default function App() {
         .then((res) => setHighlightedSong(res.song))
         .catch(() => {});
     }
-  }, [loadInitialData]);
+
+    if (isSupabaseConfigured && supabase) {
+      const { data: sub } = supabase.auth.onAuthStateChange((event) => {
+        if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
+          chartApi
+            .getSession()
+            .then((session) => {
+              setUser(session.user);
+              setQuota(session.quota);
+              refreshReferrals();
+            })
+            .catch(() => {});
+        } else if (event === 'SIGNED_OUT') {
+          setUser(null);
+          setQuota(null);
+          setReferrals([]);
+        }
+      });
+      return () => sub.subscription.unsubscribe();
+    }
+  }, [loadInitialData, refreshReferrals]);
 
   function showNotice(type: 'success' | 'error', text: string) {
     setFeedbackBanner({ type, text });
@@ -184,7 +205,9 @@ export default function App() {
     );
   }
 
-  const numberOne = charts?.top20[0] || null;
+  const top20List = Array.isArray(charts?.top20) ? charts.top20 : [];
+  const hitPredictionsList = Array.isArray(charts?.hitPredictions) ? charts.hitPredictions : [];
+  const numberOne = top20List[0] || null;
   const remainingVotes = quota ? Math.max(0, quota.votesLimit - quota.votesUsed) : null;
 
   return (
@@ -298,7 +321,7 @@ export default function App() {
               <div className="lg:col-span-7 flex flex-col justify-between space-y-6">
                 <div className="space-y-4">
                   <p className="text-xs font-semibold uppercase tracking-widest text-neutral-300">
-                    {charts?.stats.weekLabel || 'Official Fan-Voted Chart'}
+                    {charts?.stats?.weekLabel || 'Official Fan-Voted Chart'}
                   </p>
                   <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight leading-[1.02] text-white text-balance">
                     Papua New Guinea&apos;s Official Fan-Powered Top 20
@@ -602,8 +625,8 @@ export default function App() {
                 </h2>
               </div>
               <div className="text-xs sm:text-sm text-neutral-600 font-mono-tabular">
-                {charts
-                  ? `${charts.stats.totalVotesCast.toLocaleString()} total fan votes recorded`
+                {charts?.stats
+                  ? `${(charts.stats.totalVotesCast ?? 0).toLocaleString()} total fan votes recorded`
                   : 'Loading chart totals...'}
               </div>
             </div>
@@ -612,9 +635,15 @@ export default function App() {
               <div className="py-16 text-center text-sm text-neutral-500">
                 Loading official Top 20 rankings...
               </div>
+            ) : top20List.length === 0 ? (
+              <div className="py-12 border-b border-neutral-200 text-sm text-neutral-600">
+                No chart entries are loaded yet. If you just connected Supabase, paste and run{' '}
+                <span className="font-mono-tabular font-semibold">supabase/schema.sql</span> in your
+                Supabase SQL Editor to initialize the chart tables and songs.
+              </div>
             ) : (
               <div className="divide-y divide-neutral-200">
-                {charts?.top20.map((song) => {
+                {top20List.map((song) => {
                   const alreadyVoted = Boolean(quota?.votedSongIds.includes(song.id));
                   const isTopThree = (song.rank ?? 99) <= 3;
 
@@ -749,7 +778,7 @@ export default function App() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-5 gap-4 pt-8">
-              {charts?.hitPredictions.slice(0, 5).map((song) => {
+              {hitPredictionsList.slice(0, 5).map((song) => {
                 const alreadyVoted = Boolean(quota?.votedSongIds.includes(song.id));
                 return (
                   <article
