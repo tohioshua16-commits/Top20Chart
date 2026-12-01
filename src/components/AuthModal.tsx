@@ -105,17 +105,20 @@ export function AuthModal({
     }
   }
 
+  const googleOAuthEnabled =
+    isSupabaseConfigured && import.meta.env.VITE_ENABLE_GOOGLE_OAUTH === 'true';
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
     >
       <div className="w-full max-w-lg bg-white text-[#0B0D0C] border border-[#0B0D0C] overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 bg-[#0B0D0C] text-white">
-          <div>
-            <h2 id="auth-modal-title" className="font-display text-2xl font-bold tracking-tight">
+        <div className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-6 sm:py-4 bg-[#0B0D0C] text-white">
+          <div className="min-w-0">
+            <h2 id="auth-modal-title" className="font-display text-xl sm:text-2xl font-bold tracking-tight">
               {mode === 'register' ? 'Create Your Gmail Chart Account' : 'Sign In with Gmail'}
             </h2>
           </div>
@@ -123,13 +126,13 @@ export function AuthModal({
             type="button"
             onClick={onClose}
             aria-label="Close account modal"
-            className="p-2 text-white/80 hover:text-white transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center"
+            className="p-2 text-white/80 hover:text-white transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-6 space-y-5 max-h-[85vh] overflow-y-auto">
+        <div className="p-4 sm:p-6 space-y-4 sm:space-y-5 max-h-[85vh] overflow-y-auto">
           <div className="flex border border-neutral-200 p-1 bg-neutral-100">
             <button
               type="button"
@@ -137,7 +140,7 @@ export function AuthModal({
                 setMode('register');
                 setError(null);
               }}
-              className={`flex-1 py-2 px-4 text-sm font-semibold whitespace-nowrap transition-colors ${
+              className={`flex-1 py-2 px-3 sm:px-4 text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
                 mode === 'register'
                   ? 'bg-[#0B0D0C] text-white'
                   : 'text-neutral-600 hover:text-[#0B0D0C]'
@@ -151,7 +154,7 @@ export function AuthModal({
                 setMode('login');
                 setError(null);
               }}
-              className={`flex-1 py-2 px-4 text-sm font-semibold whitespace-nowrap transition-colors ${
+              className={`flex-1 py-2 px-3 sm:px-4 text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
                 mode === 'login'
                   ? 'bg-[#0B0D0C] text-white'
                   : 'text-neutral-600 hover:text-[#0B0D0C]'
@@ -161,7 +164,7 @@ export function AuthModal({
             </button>
           </div>
 
-          {isSupabaseConfigured && (
+          {googleOAuthEnabled && (
             <button
               type="button"
               onClick={handleGoogleOAuth}
@@ -228,21 +231,21 @@ export function AuthModal({
                   <span className="block text-sm font-semibold text-[#0B0D0C] mb-2">
                     Profile Picture
                   </span>
-                  <div className="flex items-center gap-4">
+                  <div className="flex items-start gap-3 sm:gap-4">
                     <img
                       src={avatarUrl}
                       alt="Selected profile picture"
                       referrerPolicy="no-referrer"
-                      className="w-16 h-16 object-cover border border-neutral-300 bg-neutral-100 shrink-0"
+                      className="w-14 h-14 sm:w-16 sm:h-16 object-cover border border-neutral-300 bg-neutral-100 shrink-0"
                     />
-                    <div className="flex-1 space-y-2">
-                      <div className="flex items-center gap-2">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
                         {AVATAR_PRESETS.map((preset) => (
                           <button
                             key={preset}
                             type="button"
                             onClick={() => setAvatarUrl(preset)}
-                            className={`relative w-10 h-10 overflow-hidden border transition-all ${
+                            className={`relative w-10 h-10 overflow-hidden border transition-all shrink-0 ${
                               avatarUrl === preset
                                 ? 'border-[#007A33] ring-2 ring-[#007A33]'
                                 : 'border-neutral-300 opacity-75 hover:opacity-100'

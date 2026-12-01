@@ -211,7 +211,7 @@ export default function App() {
   const remainingVotes = quota ? Math.max(0, quota.votesLimit - quota.votesUsed) : null;
 
   return (
-    <div className="min-h-screen flex flex-col bg-white text-[#0B0D0C]">
+    <div className="min-h-screen flex flex-col bg-white text-[#0B0D0C] overflow-x-hidden">
       {/* Top Bar Contract: 3 zones separated by gap-8, single-line controls */}
       <header className="sticky top-0 z-40 bg-[#0B0D0C] text-white border-b border-white/10">
         <div className="max-w-[1200px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
