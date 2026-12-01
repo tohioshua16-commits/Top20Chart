@@ -85,9 +85,20 @@ export default function App() {
     loadInitialData();
 
     const params = new URLSearchParams(window.location.search);
+    const oauthError = params.get('error_description') || params.get('error');
+    if (oauthError) {
+      setFeedbackBanner({
+        type: 'error',
+        text: decodeURIComponent(oauthError.replace(/\+/g, ' ')),
+      });
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+
     const refParam = params.get('ref');
     if (refParam) {
-      setAuthInitialInvite(refParam.toUpperCase());
+      const normalizedRef = refParam.toUpperCase();
+      setAuthInitialInvite(normalizedRef);
+      localStorage.setItem('png_chart_pending_invite', normalizedRef);
     }
     const songParam = params.get('song');
     if (songParam) {
@@ -105,9 +116,17 @@ export default function App() {
             .then((session) => {
               setUser(session.user);
               setQuota(session.quota);
+              setAuthModalOpen(false);
               refreshReferrals();
             })
-            .catch(() => {});
+            .catch((err) => {
+              setUser(null);
+              setQuota(null);
+              setFeedbackBanner({
+                type: 'error',
+                text: err instanceof Error ? err.message : 'Unable to complete sign-in.',
+              });
+            });
         } else if (event === 'SIGNED_OUT') {
           setUser(null);
           setQuota(null);

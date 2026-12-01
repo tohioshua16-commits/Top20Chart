@@ -116,7 +116,7 @@ as $$
 declare
   raw_email text := lower(coalesce(new.email, ''));
   raw_username text := trim(coalesce(new.raw_user_meta_data->>'username', ''));
-  raw_avatar text := coalesce(new.raw_user_meta_data->>'avatar_url', '');
+  raw_avatar text := coalesce(new.raw_user_meta_data->>'avatar_url', new.raw_user_meta_data->>'picture', '');
   raw_invite text := trim(coalesce(new.raw_user_meta_data->>'invite_code', ''));
   final_username text;
   gen_invite text;

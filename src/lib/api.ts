@@ -115,7 +115,8 @@ async function fetchSupabaseSession(): Promise<AuthSessionResponse> {
   const authUser = authData.user;
   const email = (authUser.email || '').toLowerCase();
   if (!/^[a-z0-9._%+-]+@gmail\.com$/.test(email)) {
-    throw new Error('Only @gmail.com accounts are eligible.');
+    await supabase.auth.signOut().catch(() => {});
+    throw new Error('Only @gmail.com Google accounts are eligible to vote and submit songs.');
   }
 
   let { data: profile } = await supabase
@@ -124,11 +125,15 @@ async function fetchSupabaseSession(): Promise<AuthSessionResponse> {
     .eq('id', authUser.id)
     .maybeSingle();
 
+  const metaAvatar = String(
+    authUser.user_metadata?.avatar_url || authUser.user_metadata?.picture || ''
+  );
+
   if (!profile) {
     const baseName = email.split('@')[0].replace(/[^a-zA-Z0-9_]/g, '').slice(0, 14) || 'pngfan';
     const suffix = authUser.id.slice(0, 4);
     const defaultUsername = `${baseName}_${suffix}`.slice(0, 24);
-    const inviteCode = `${baseName.slice(0, 4).toUpperCase()}${suffix.toUpperCase()}`;
+    const inviteCode = `${baseName.slice(0, 4).toUpperCase().padEnd(3, 'P')}${suffix.toUpperCase()}`;
 
     const { data: inserted, error: insertErr } = await supabase
       .from('profiles')
@@ -136,13 +141,27 @@ async function fetchSupabaseSession(): Promise<AuthSessionResponse> {
         id: authUser.id,
         email,
         username: defaultUsername,
-        avatar_url: String(authUser.user_metadata?.avatar_url || ''),
+        avatar_url: metaAvatar,
         invite_code: inviteCode,
       })
       .select()
       .single();
     if (insertErr) throw new Error(insertErr.message);
     profile = inserted;
+  }
+
+  if (typeof window !== 'undefined') {
+    const pendingInvite = localStorage.getItem('png_chart_pending_invite');
+    if (pendingInvite) {
+      localStorage.removeItem('png_chart_pending_invite');
+      await supabase.rpc('redeem_invite_code', { code: pendingInvite });
+      const { data: refreshed } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', authUser.id)
+        .maybeSingle();
+      if (refreshed) profile = refreshed;
+    }
   }
 
   const weekKey = getIsoWeekKey();
