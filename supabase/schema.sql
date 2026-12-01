@@ -101,6 +101,74 @@ create policy "Users can read their own referrals"
   on public.referrals for select
   using (auth.uid() = inviter_id);
 
+grant usage on schema public to anon, authenticated;
+grant select, insert, update on public.profiles to authenticated;
+grant select on public.songs to authenticated;
+grant select on public.votes to authenticated;
+grant select on public.referrals to authenticated;
+
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  raw_email text := lower(coalesce(new.email, ''));
+  raw_username text := trim(coalesce(new.raw_user_meta_data->>'username', ''));
+  raw_avatar text := coalesce(new.raw_user_meta_data->>'avatar_url', '');
+  raw_invite text := trim(coalesce(new.raw_user_meta_data->>'invite_code', ''));
+  final_username text;
+  gen_invite text;
+  inviter uuid;
+begin
+  if raw_email !~* '^[a-z0-9._%+-]+@gmail\.com$' then
+    return new;
+  end if;
+
+  if char_length(raw_username) between 3 and 24 then
+    final_username := raw_username;
+  else
+    final_username := left(regexp_replace(split_part(raw_email, '@', 1), '[^a-zA-Z0-9_]', '', 'g'), 14) || '_' || left(new.id::text, 4);
+  end if;
+
+  gen_invite := upper(left(regexp_replace(final_username, '[^a-zA-Z0-9]', '', 'g'), 4) || left(replace(new.id::text, '-', ''), 4));
+
+  insert into public.profiles (id, email, username, avatar_url, invite_code)
+  values (new.id, raw_email, final_username, raw_avatar, gen_invite)
+  on conflict (id) do nothing;
+
+  if raw_invite <> '' then
+    select id into inviter
+    from public.profiles
+    where upper(invite_code) = upper(raw_invite) and id <> new.id;
+
+    if inviter is not null then
+      insert into public.referrals (inviter_id, invited_id, invited_username, points_awarded)
+      values (inviter, new.id, final_username, 250)
+      on conflict (invited_id) do nothing;
+
+      if found then
+        update public.profiles
+        set points = points + 250, invited_count = invited_count + 1
+        where id = inviter;
+
+        update public.profiles
+        set invited_by = inviter
+        where id = new.id and invited_by is null;
+      end if;
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute procedure public.handle_new_user();
+
 -- Helper: ISO Week Key (YYYY-Www)
 create or replace function public.current_week_key()
 returns text

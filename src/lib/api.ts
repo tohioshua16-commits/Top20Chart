@@ -239,18 +239,40 @@ export const chartApi = {
       const { data, error } = await supabase.auth.signUp({
         email: payload.email,
         password: payload.password,
+        options: {
+          emailRedirectTo: window.location.origin,
+          data: {
+            username: payload.username.trim(),
+            avatar_url: payload.avatarUrl || '',
+            invite_code: payload.inviteCode?.trim() || '',
+          },
+        },
       });
       if (error) throw new Error(error.message);
-      if (!data.user) throw new Error('Check your Gmail inbox to verify your account.');
+      if (!data.user) throw new Error('Unable to create account. Please try again.');
 
-      const inviteCode = `${payload.username.slice(0, 4).toUpperCase()}${data.user.id.slice(0, 4).toUpperCase()}`;
-      const { error: profErr } = await supabase.from('profiles').upsert({
-        id: data.user.id,
-        email: payload.email,
-        username: payload.username,
-        avatar_url: payload.avatarUrl || '',
-        invite_code: inviteCode,
-      });
+      if (!data.session) {
+        throw new Error(
+          'CONFIRM_EMAIL: Account created! Please open your Gmail inbox, tap the Supabase confirmation link, and then sign in.'
+        );
+      }
+
+      const inviteCode = `${payload.username
+        .replace(/[^a-zA-Z0-9]/g, '')
+        .slice(0, 4)
+        .toUpperCase()
+        .padEnd(3, 'P')}${data.user.id.slice(0, 4).toUpperCase()}`;
+
+      const { error: profErr } = await supabase.from('profiles').upsert(
+        {
+          id: data.user.id,
+          email: payload.email,
+          username: payload.username.trim(),
+          avatar_url: payload.avatarUrl || '',
+          invite_code: inviteCode,
+        },
+        { onConflict: 'id' }
+      );
       if (profErr) throw new Error(profErr.message);
 
       if (payload.inviteCode) {

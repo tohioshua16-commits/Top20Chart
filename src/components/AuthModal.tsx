@@ -33,6 +33,7 @@ export function AuthModal({
   const [avatarUrl, setAvatarUrl] = useState(AVATAR_PRESETS[0]);
   const [inviteCode, setInviteCode] = useState(initialInviteCode);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   if (!open) return null;
@@ -64,6 +65,7 @@ export function AuthModal({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    setNotice(null);
 
     const normalizedEmail = email.trim().toLowerCase();
     if (!/^[a-z0-9._%+-]+@gmail\.com$/.test(normalizedEmail)) {
@@ -91,7 +93,13 @@ export function AuthModal({
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Authentication failed.');
+      const msg = err instanceof Error ? err.message : 'Authentication failed.';
+      if (msg.startsWith('CONFIRM_EMAIL:')) {
+        setNotice(msg.replace('CONFIRM_EMAIL:', '').trim());
+        setMode('login');
+      } else {
+        setError(msg);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -161,6 +169,12 @@ export function AuthModal({
             >
               Continue with Google OAuth
             </button>
+          )}
+
+          {notice && (
+            <div className="p-3 bg-[#007A33]/10 border border-[#007A33] text-sm text-[#007A33] font-medium">
+              {notice}
+            </div>
           )}
 
           {error && (
