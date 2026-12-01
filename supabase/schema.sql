@@ -57,6 +57,9 @@ create table if not exists public.referrals (
   created_at timestamptz not null default now()
 );
 
+alter table public.songs alter column submitted_by drop not null;
+alter table public.referrals add column if not exists invited_username text not null default 'fan';
+
 -- Enable Row Level Security
 alter table public.profiles enable row level security;
 alter table public.songs enable row level security;
@@ -109,10 +112,12 @@ $$;
 
 -- Public Chart View: ONLY exposes Top 20 (1..20) and Hit Predictions (21..25).
 -- Ranks 26..100 stay hidden from public chart listings!
+drop function if exists public.get_public_charts();
 create or replace function public.get_public_charts()
 returns jsonb
 language sql
 security definer
+set search_path = public
 as $$
   with ranked as (
     select
@@ -150,6 +155,7 @@ as $$
 $$;
 
 -- Search Songs across Top 100 pool WITHOUT leaking hidden ranks (> 25)
+drop function if exists public.search_chart_songs(text);
 create or replace function public.search_chart_songs(search_query text default '')
 returns table (
   id uuid,
@@ -200,7 +206,7 @@ as $$
     r.weeks_on_chart,
     r.created_at
   from ranked r
-  where search_query = ''
+  where coalesce(search_query, '') = ''
      or r.title ilike '%' || search_query || '%'
      or r.artist ilike '%' || search_query || '%'
      or r.genre ilike '%' || search_query || '%'
@@ -210,6 +216,7 @@ as $$
 $$;
 
 -- Lookup a single song by ID (for direct vote links) without leaking hidden rank > 25
+drop function if exists public.get_chart_song(uuid);
 create or replace function public.get_chart_song(target_song_id uuid)
 returns table (
   id uuid,
@@ -230,6 +237,7 @@ returns table (
 )
 language sql
 security definer
+set search_path = public
 as $$
   with ranked as (
     select
@@ -399,6 +407,13 @@ begin
   end if;
 end;
 $$;
+
+grant execute on function public.get_public_charts() to anon, authenticated;
+grant execute on function public.search_chart_songs(text) to anon, authenticated;
+grant execute on function public.get_chart_song(uuid) to anon, authenticated;
+grant execute on function public.cast_chart_vote(uuid) to authenticated;
+grant execute on function public.submit_chart_song(text, text, text, text, text, text) to authenticated;
+grant execute on function public.redeem_invite_code(text) to authenticated;
 
 -- Seed initial 30 tracks only if songs table is empty
 do $$
