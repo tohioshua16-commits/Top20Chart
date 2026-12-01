@@ -5,6 +5,7 @@ import type {
   ChartZone,
   PublicChartResponse,
   ReferralEntry,
+  SiteRatingsSummary,
   UserProfile,
   WeeklyQuota,
 } from '../types/chart';
@@ -75,7 +76,7 @@ function mapSupabaseSong(row: Record<string, unknown>, forcedZone?: ChartZone): 
     chartZone: zone,
     title: String(row.title || ''),
     artist: String(row.artist || ''),
-    genre: String(row.genre || 'PNG Contemporary'),
+    genre: String(row.genre || 'PNG Local'),
     province: String(row.province || 'NCD · Port Moresby'),
     coverUrl: String(row.cover_url || ''),
     audioPreviewUrl: String(row.audio_preview_url || ''),
@@ -459,6 +460,81 @@ export const chartApi = {
     }
 
     return apiFetch<{ referrals: ReferralEntry[] }>('/api/referrals');
+  },
+
+  getSiteRatings: async (): Promise<SiteRatingsSummary> => {
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.rpc('get_site_ratings');
+      if (error) throw new Error(error.message);
+      const raw = (data || {}) as Record<string, unknown>;
+      return {
+        averageRating: Number(raw.averageRating || 0),
+        totalRatings: Number(raw.totalRatings || 0),
+        userRating:
+          raw.userRating && typeof raw.userRating === 'object'
+            ? {
+                rating: Number((raw.userRating as Record<string, unknown>).rating || 5),
+                comment: String((raw.userRating as Record<string, unknown>).comment || ''),
+              }
+            : null,
+        recentRatings: Array.isArray(raw.recentRatings)
+          ? raw.recentRatings.map((item) => {
+              const r = item as Record<string, unknown>;
+              return {
+                id: String(r.id || ''),
+                username: String(r.username || 'fan'),
+                rating: Number(r.rating || 5),
+                comment: String(r.comment || ''),
+                createdAt: String(r.created_at || ''),
+              };
+            })
+          : [],
+      };
+    }
+
+    return apiFetch<SiteRatingsSummary>('/api/ratings');
+  },
+
+  submitSiteRating: async (payload: {
+    rating: number;
+    comment?: string;
+  }): Promise<SiteRatingsSummary> => {
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.rpc('submit_site_rating', {
+        p_rating: Math.floor(payload.rating),
+        p_comment: payload.comment || '',
+      });
+      if (error) throw new Error(error.message);
+      const raw = (data || {}) as Record<string, unknown>;
+      return {
+        averageRating: Number(raw.averageRating || 0),
+        totalRatings: Number(raw.totalRatings || 0),
+        userRating:
+          raw.userRating && typeof raw.userRating === 'object'
+            ? {
+                rating: Number((raw.userRating as Record<string, unknown>).rating || 5),
+                comment: String((raw.userRating as Record<string, unknown>).comment || ''),
+              }
+            : null,
+        recentRatings: Array.isArray(raw.recentRatings)
+          ? raw.recentRatings.map((item) => {
+              const r = item as Record<string, unknown>;
+              return {
+                id: String(r.id || ''),
+                username: String(r.username || 'fan'),
+                rating: Number(r.rating || 5),
+                comment: String(r.comment || ''),
+                createdAt: String(r.created_at || ''),
+              };
+            })
+          : [],
+      };
+    }
+
+    return apiFetch<SiteRatingsSummary>('/api/ratings', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 };
 

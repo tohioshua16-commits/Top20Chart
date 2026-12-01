@@ -13,16 +13,12 @@ interface SubmitSongModalProps {
 }
 
 const GENRES = [
-  'PNG Contemporary',
-  'Island Reggae',
-  'Tok Pisin Hip-Hop',
-  'Highlands Soul',
-  'Coastal Acoustic',
-  'Pacific R&B',
-  'PNG Afro-Fusion',
-  'Gospel Fusion',
-  'Roots Reggae',
-  'Folk Rock',
+  'PNG Local',
+  'Pacific Reggae',
+  'Pacific Afro Fusion',
+  'PNG International',
+  'Hip Hop',
+  'Contemporary',
 ];
 
 const PROVINCES = [
@@ -48,6 +44,8 @@ const PROVINCES = [
   'Gulf',
   'Western Province',
   'Jiwaka',
+  'Solomon Islands',
+  'Other Pacific Island',
 ];
 
 export function SubmitSongModal({

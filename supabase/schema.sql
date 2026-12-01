@@ -592,6 +592,94 @@ begin
 end;
 $$;
 
+-- 5. Website Ratings (fans can rate the website 1..5 stars + optional review)
+create table if not exists public.site_ratings (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null unique references public.profiles(id) on delete cascade,
+  rating integer not null check (rating between 1 and 5),
+  comment text not null default '' check (char_length(comment) <= 240),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.site_ratings enable row level security;
+
+drop policy if exists "Users can read their own site rating" on public.site_ratings;
+create policy "Users can read their own site rating"
+  on public.site_ratings for select
+  using (auth.uid() = user_id);
+
+grant select on public.site_ratings to authenticated;
+
+create or replace function public.get_site_ratings()
+returns jsonb
+language sql
+security definer
+set search_path = public
+as $$
+  with stats as (
+    select
+      coalesce(round(avg(r.rating)::numeric, 1), 0)::float8 as avg_rating,
+      count(*)::integer as total_count
+    from public.site_ratings r
+  ),
+  mine as (
+    select jsonb_build_object('rating', r.rating, 'comment', r.comment) as val
+    from public.site_ratings r
+    where r.user_id = auth.uid()
+    limit 1
+  ),
+  recent as (
+    select
+      r.id,
+      p.username,
+      r.rating,
+      r.comment,
+      r.updated_at as created_at
+    from public.site_ratings r
+    join public.profiles p on p.id = r.user_id
+    where coalesce(p.is_admin, false) = false
+      and lower(p.email) <> 'maljosh16@gmail.com'
+    order by r.updated_at desc
+    limit 5
+  )
+  select jsonb_build_object(
+    'averageRating', (select avg_rating from stats),
+    'totalRatings', (select total_count from stats),
+    'userRating', (select val from mine),
+    'recentRatings', coalesce((select jsonb_agg(recent) from recent), '[]'::jsonb)
+  );
+$$;
+
+create or replace function public.submit_site_rating(p_rating integer, p_comment text default '')
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+  clean_comment text := left(trim(coalesce(p_comment, '')), 240);
+begin
+  if uid is null then
+    raise exception 'Sign in with Gmail to rate the website.';
+  end if;
+
+  if p_rating is null or p_rating < 1 or p_rating > 5 then
+    raise exception 'Please select a rating between 1 and 5 stars.';
+  end if;
+
+  insert into public.site_ratings (user_id, rating, comment)
+  values (uid, p_rating, clean_comment)
+  on conflict (user_id) do update
+  set rating = excluded.rating,
+      comment = excluded.comment,
+      updated_at = now();
+
+  return public.get_site_ratings();
+end;
+$$;
+
 grant execute on function public.get_public_charts() to anon, authenticated;
 grant execute on function public.search_chart_songs(text) to anon, authenticated;
 grant execute on function public.get_chart_song(uuid) to anon, authenticated;
@@ -600,6 +688,8 @@ grant execute on function public.submit_chart_song(text, text, text, text, text,
 grant execute on function public.admin_delete_song(uuid) to authenticated;
 grant execute on function public.admin_clear_demo_songs() to authenticated;
 grant execute on function public.redeem_invite_code(text) to authenticated;
+grant execute on function public.get_site_ratings() to anon, authenticated;
+grant execute on function public.submit_site_rating(integer, text) to authenticated;
 
 -- Seed initial 30 tracks only if songs table is empty
 do $$
@@ -607,36 +697,36 @@ begin
   if not exists (select 1 from public.songs limit 1) then
     insert into public.songs (title, artist, genre, province, cover_variant, week_key, votes_count, previous_rank, peak_rank, weeks_on_chart)
     values
-      ('Kundu Heartbeat', 'Jaro & The Garamut Collective', 'PNG Contemporary', 'NCD · Port Moresby', 0, '2026-W01', 1842, 2, 1, 9),
-      ('Highlands Rain', 'Meri Kuman', 'Highlands Soul', 'Western Highlands', 1, '2026-W01', 1715, 1, 1, 12),
-      ('Moresby Midnight', 'Boma Kila', 'Tok Pisin Hip-Hop', 'NCD · Port Moresby', 2, '2026-W01', 1590, 5, 3, 6),
-      ('Coral Horizon', 'Talaia Acoustic', 'Coastal Acoustic', 'Milne Bay', 3, '2026-W01', 1468, 3, 2, 11),
-      ('Rabaul Rising', 'Tolai Brass & Roots', 'Island Reggae', 'East New Britain', 4, '2026-W01', 1384, 6, 5, 8),
-      ('Lae City Lights', 'Morobe Flow', 'PNG Afro-Fusion', 'Morobe', 5, '2026-W01', 1295, 4, 4, 10),
-      ('Sepik Drift', 'Wewak Voices', 'Pacific R&B', 'East Sepik', 0, '2026-W01', 1210, 9, 7, 5),
-      ('Bird of Paradise', 'Nadia Tau', 'Neo-Soul', 'Central Province', 1, '2026-W01', 1154, 7, 6, 7),
-      ('Kokoda Dawn', 'Oro Sons', 'Folk Rock', 'Northern (Oro)', 2, '2026-W01', 1088, null, 9, 1),
-      ('Madang Breeze', 'Kalibobo Sound', 'Island Reggae', 'Madang', 3, '2026-W01', 1024, 8, 5, 14),
-      ('Goroka Morning', 'Asaro Strings', 'Acoustic Fusion', 'Eastern Highlands', 4, '2026-W01', 965, 12, 11, 4),
-      ('Kavieng Tide', 'Nusa Island Band', 'Island Pop', 'New Ireland', 5, '2026-W01', 912, 10, 8, 9),
-      ('Waigani Hustle', 'Kone & Yung T', 'Tok Pisin Hip-Hop', 'NCD · Port Moresby', 0, '2026-W01', 864, 15, 13, 3),
-      ('Bougainville Gold', 'Buka Roots Crew', 'Roots Reggae', 'Bougainville', 1, '2026-W01', 819, 11, 10, 6),
-      ('Hagen Mist', 'Kuk Heritage', 'PNG Contemporary', 'Western Highlands', 2, '2026-W01', 775, 14, 14, 5),
-      ('Manus Blue', 'Lorengau Collective', 'Coastal Acoustic', 'Manus', 3, '2026-W01', 730, 17, 16, 4),
-      ('Singsing Anthem', 'Simbu Harmony', 'Gospel Fusion', 'Simbu', 4, '2026-W01', 688, 13, 12, 8),
-      ('Ela Beach Sunset', 'Vani & Kora', 'Pacific R&B', 'NCD · Port Moresby', 5, '2026-W01', 642, 19, 18, 2),
-      ('Fly River Echo', 'Daru Delta', 'Island Reggae', 'Western Province', 0, '2026-W01', 595, 16, 15, 7),
-      ('Kimbe Bay', 'Talasea Waves', 'Island Pop', 'West New Britain', 1, '2026-W01', 548, 18, 17, 6),
-      ('Alotau Firelight', 'Samarai Keys', 'PNG Afro-Fusion', 'Milne Bay', 2, '2026-W01', 512, 23, 21, 2),
-      ('Vanimo Swell', 'Sandaun Surf', 'Coastal Acoustic', 'West Sepik', 3, '2026-W01', 486, 24, 22, 2),
-      ('Tari Ridge', 'Hela Voices', 'Highlands Soul', 'Hela', 4, '2026-W01', 459, 21, 21, 3),
-      ('Popondetta Groove', 'Iga Boys', 'Tok Pisin Hip-Hop', 'Northern (Oro)', 5, '2026-W01', 432, null, 24, 1),
-      ('Kerema Sunset', 'Gulf Coast Choir', 'Gospel Fusion', 'Gulf', 0, '2026-W01', 408, 25, 25, 2),
-      ('Kundiawa Stars', 'Chimbu Electric', 'PNG Contemporary', 'Simbu', 1, '2026-W01', 380, null, 26, 1),
-      ('Kokopo Drumline', 'Gazelle Crew', 'Island Reggae', 'East New Britain', 2, '2026-W01', 345, null, 27, 1),
-      ('Wabag Valley', 'Enga Strings', 'Acoustic Fusion', 'Enga', 3, '2026-W01', 310, null, 28, 1),
-      ('Mendi Cold Nights', 'SHP Collective', 'Pacific R&B', 'Southern Highlands', 4, '2026-W01', 275, null, 29, 1),
-      ('Konedobu Bounce', 'Lani Beats', 'Tok Pisin Hip-Hop', 'NCD · Port Moresby', 5, '2026-W01', 240, null, 30, 1);
+      ('Kundu Heartbeat', 'Jaro & The Garamut Collective', 'PNG Local', 'NCD · Port Moresby', 0, '2026-W01', 1842, 2, 1, 9),
+      ('Highlands Rain', 'Meri Kuman', 'Contemporary', 'Western Highlands', 1, '2026-W01', 1715, 1, 1, 12),
+      ('Moresby Midnight', 'Boma Kila', 'Hip Hop', 'NCD · Port Moresby', 2, '2026-W01', 1590, 5, 3, 6),
+      ('Coral Horizon', 'Talaia Acoustic', 'PNG Local', 'Milne Bay', 3, '2026-W01', 1468, 3, 2, 11),
+      ('Rabaul Rising', 'Tolai Brass & Roots', 'Pacific Reggae', 'East New Britain', 4, '2026-W01', 1384, 6, 5, 8),
+      ('Lae City Lights', 'Morobe Flow', 'Pacific Afro Fusion', 'Morobe', 5, '2026-W01', 1295, 4, 4, 10),
+      ('Sepik Drift', 'Wewak Voices', 'Contemporary', 'East Sepik', 0, '2026-W01', 1210, 9, 7, 5),
+      ('Bird of Paradise', 'Nadia Tau', 'PNG International', 'Central Province', 1, '2026-W01', 1154, 7, 6, 7),
+      ('Kokoda Dawn', 'Oro Sons', 'PNG Local', 'Northern (Oro)', 2, '2026-W01', 1088, null, 9, 1),
+      ('Madang Breeze', 'Kalibobo Sound', 'Pacific Reggae', 'Madang', 3, '2026-W01', 1024, 8, 5, 14),
+      ('Goroka Morning', 'Asaro Strings', 'Contemporary', 'Eastern Highlands', 4, '2026-W01', 965, 12, 11, 4),
+      ('Kavieng Tide', 'Nusa Island Band', 'Pacific Reggae', 'New Ireland', 5, '2026-W01', 912, 10, 8, 9),
+      ('Waigani Hustle', 'Kone & Yung T', 'Hip Hop', 'NCD · Port Moresby', 0, '2026-W01', 864, 15, 13, 3),
+      ('Bougainville Gold', 'Buka Roots Crew', 'Pacific Reggae', 'Bougainville', 1, '2026-W01', 819, 11, 10, 6),
+      ('Hagen Mist', 'Kuk Heritage', 'PNG Local', 'Western Highlands', 2, '2026-W01', 775, 14, 14, 5),
+      ('Manus Blue', 'Lorengau Collective', 'Contemporary', 'Manus', 3, '2026-W01', 730, 17, 16, 4),
+      ('Singsing Anthem', 'Simbu Harmony', 'PNG Local', 'Simbu', 4, '2026-W01', 688, 13, 12, 8),
+      ('Ela Beach Sunset', 'Vani & Kora', 'Contemporary', 'NCD · Port Moresby', 5, '2026-W01', 642, 19, 18, 2),
+      ('Fly River Echo', 'Daru Delta', 'Pacific Reggae', 'Western Province', 0, '2026-W01', 595, 16, 15, 7),
+      ('Kimbe Bay', 'Talasea Waves', 'Pacific Reggae', 'West New Britain', 1, '2026-W01', 548, 18, 17, 6),
+      ('Alotau Firelight', 'Samarai Keys', 'Pacific Afro Fusion', 'Milne Bay', 2, '2026-W01', 512, 23, 21, 2),
+      ('Vanimo Swell', 'Sandaun Surf', 'PNG Local', 'West Sepik', 3, '2026-W01', 486, 24, 22, 2),
+      ('Tari Ridge', 'Hela Voices', 'Contemporary', 'Hela', 4, '2026-W01', 459, 21, 21, 3),
+      ('Popondetta Groove', 'Iga Boys', 'Hip Hop', 'Northern (Oro)', 5, '2026-W01', 432, null, 24, 1),
+      ('Kerema Sunset', 'Gulf Coast Choir', 'PNG Local', 'Gulf', 0, '2026-W01', 408, 25, 25, 2),
+      ('Kundiawa Stars', 'Chimbu Electric', 'PNG Local', 'Simbu', 1, '2026-W01', 380, null, 26, 1),
+      ('Kokopo Drumline', 'Gazelle Crew', 'Pacific Reggae', 'East New Britain', 2, '2026-W01', 345, null, 27, 1),
+      ('Wabag Valley', 'Enga Strings', 'PNG Local', 'Enga', 3, '2026-W01', 310, null, 28, 1),
+      ('Mendi Cold Nights', 'SHP Collective', 'Contemporary', 'Southern Highlands', 4, '2026-W01', 275, null, 29, 1),
+      ('Konedobu Bounce', 'Lani Beats', 'Hip Hop', 'NCD · Port Moresby', 5, '2026-W01', 240, null, 30, 1);
   end if;
 end $$;
 

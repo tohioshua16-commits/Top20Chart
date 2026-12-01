@@ -70,3 +70,21 @@ export interface AuthSessionResponse {
   quota: WeeklyQuota;
   token?: string;
 }
+
+export interface SiteRatingComment {
+  id: string;
+  username: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
+}
+
+export interface SiteRatingsSummary {
+  averageRating: number;
+  totalRatings: number;
+  userRating: {
+    rating: number;
+    comment: string;
+  } | null;
+  recentRatings: SiteRatingComment[];
+}

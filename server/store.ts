@@ -5,6 +5,7 @@ import type {
   ChartSong,
   PublicChartResponse,
   ReferralEntry,
+  SiteRatingsSummary,
   UserProfile,
   WeeklyQuota,
 } from '../src/types/chart.ts';
@@ -59,11 +60,21 @@ interface StoredReferral {
   createdAt: string;
 }
 
+interface StoredSiteRating {
+  id: string;
+  userId: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface DatabaseState {
   users: StoredUser[];
   songs: StoredSong[];
   votes: StoredVote[];
   referrals: StoredReferral[];
+  siteRatings?: StoredSiteRating[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
@@ -522,6 +533,7 @@ function createSeedDatabase(): DatabaseState {
     songs,
     votes: [],
     referrals: [],
+    siteRatings: [],
   };
 }
 
@@ -538,6 +550,7 @@ class ChartStore {
         const raw = fs.readFileSync(DB_FILE, 'utf8');
         const parsed = JSON.parse(raw) as DatabaseState;
         if (parsed && Array.isArray(parsed.songs) && Array.isArray(parsed.users)) {
+          if (!Array.isArray(parsed.siteRatings)) parsed.siteRatings = [];
           return parsed;
         }
       }
@@ -877,7 +890,7 @@ class ChartStore {
 
     const title = input.title.trim();
     const artist = input.artist.trim();
-    const genre = input.genre.trim() || 'PNG Contemporary';
+    const genre = input.genre.trim() || 'PNG Local';
     const province = input.province.trim() || 'NCD · Port Moresby';
 
     if (title.length < 1 || title.length > 100) {
@@ -1032,6 +1045,74 @@ class ChartStore {
         pointsAwarded: r.pointsAwarded,
         createdAt: r.createdAt,
       }));
+  }
+
+  getSiteRatings(userId?: string | null): SiteRatingsSummary {
+    const ratings = this.state.siteRatings || [];
+    const totalRatings = ratings.length;
+    const sum = ratings.reduce((acc, r) => acc + r.rating, 0);
+    const averageRating = totalRatings > 0 ? Math.round((sum / totalRatings) * 10) / 10 : 0;
+
+    const mine = userId ? ratings.find((r) => r.userId === userId) : undefined;
+    const recentRatings = [...ratings]
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+      .map((r) => {
+        const author = this.state.users.find((u) => u.id === r.userId);
+        if (!author || this.isUserAdmin(author)) return null;
+        return {
+          id: r.id,
+          username: author.username,
+          rating: r.rating,
+          comment: r.comment,
+          createdAt: r.updatedAt,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null)
+      .slice(0, 5);
+
+    return {
+      averageRating,
+      totalRatings,
+      userRating: mine ? { rating: mine.rating, comment: mine.comment } : null,
+      recentRatings,
+    };
+  }
+
+  submitSiteRating(
+    userId: string,
+    input: { rating: number; comment?: string }
+  ): SiteRatingsSummary {
+    const user = this.state.users.find((u) => u.id === userId);
+    if (!user) throw new Error('Sign in with Gmail to rate the website.');
+
+    const rating = Math.floor(Number(input.rating));
+    if (!Number.isFinite(rating) || rating < 1 || rating > 5) {
+      throw new Error('Please choose a rating between 1 and 5 stars.');
+    }
+    const comment = (input.comment || '').trim().slice(0, 240);
+
+    if (!Array.isArray(this.state.siteRatings)) {
+      this.state.siteRatings = [];
+    }
+    const now = new Date().toISOString();
+    const existing = this.state.siteRatings.find((r) => r.userId === userId);
+    if (existing) {
+      existing.rating = rating;
+      existing.comment = comment;
+      existing.updatedAt = now;
+    } else {
+      this.state.siteRatings.push({
+        id: `rating-${crypto.randomUUID().slice(0, 8)}`,
+        userId,
+        rating,
+        comment,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    this.saveState();
+    return this.getSiteRatings(userId);
   }
 }
 

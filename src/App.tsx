@@ -17,10 +17,13 @@ import { AuthModal } from './components/AuthModal';
 import { SubmitSongModal } from './components/SubmitSongModal';
 import { InviteSection } from './components/InviteSection';
 import { ProfileSection } from './components/ProfileSection';
+import { SiteRatingSection } from './components/SiteRatingSection';
+import { LegalModal } from './components/LegalModal';
 import type {
   ChartSong,
   PublicChartResponse,
   ReferralEntry,
+  SiteRatingsSummary,
   UserProfile,
   WeeklyQuota,
 } from './types/chart';
@@ -35,6 +38,8 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authInitialInvite, setAuthInitialInvite] = useState('');
   const [submitModalOpen, setSubmitModalOpen] = useState(false);
+  const [legalTab, setLegalTab] = useState<'about' | 'privacy' | null>(null);
+  const [siteRatings, setSiteRatings] = useState<SiteRatingsSummary | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<ChartSong[]>([]);
@@ -84,6 +89,11 @@ export default function App() {
       setUser(null);
       setQuota(null);
     }
+
+    chartApi
+      .getSiteRatings()
+      .then(setSiteRatings)
+      .catch(() => {});
   }, [refreshReferrals]);
 
   useEffect(() => {
@@ -123,6 +133,7 @@ export default function App() {
               setQuota(session.quota);
               setAuthModalOpen(false);
               refreshReferrals();
+              chartApi.getSiteRatings().then(setSiteRatings).catch(() => {});
             })
             .catch((err) => {
               setUser(null);
@@ -136,6 +147,7 @@ export default function App() {
           setUser(null);
           setQuota(null);
           setReferrals([]);
+          chartApi.getSiteRatings().then(setSiteRatings).catch(() => {});
         }
       });
       return () => sub.subscription.unsubscribe();
@@ -1050,8 +1062,17 @@ export default function App() {
             setUser(null);
             setQuota(null);
             setReferrals([]);
+            chartApi.getSiteRatings().then(setSiteRatings).catch(() => {});
             showNotice('success', 'Signed out of your Gmail chart account.');
           }}
+        />
+
+        {/* Website Rating */}
+        <SiteRatingSection
+          user={user}
+          summary={siteRatings}
+          onRequireAuth={() => setAuthModalOpen(true)}
+          onRated={(nextSummary) => setSiteRatings(nextSummary)}
         />
       </main>
 
@@ -1066,6 +1087,9 @@ export default function App() {
               Fan-driven rankings · Submitted tracks enter the Top 100 before reaching
               Hit Predictions and Top 20.
             </p>
+            <p className="text-xs text-neutral-500 pt-1">
+              © {new Date().getFullYear()} BITACATS INC. All rights reserved.
+            </p>
           </div>
           <div className="flex flex-wrap items-center gap-6 text-xs text-neutral-300">
             <a href="#top-20" className="hover:text-white transition-colors">
@@ -1077,9 +1101,23 @@ export default function App() {
             <a href="#invite" className="hover:text-white transition-colors">
               Invite &amp; Points
             </a>
-            <a href="#profile" className="hover:text-white transition-colors">
-              Profile
+            <a href="#rate-site" className="hover:text-white transition-colors">
+              Rate Site
             </a>
+            <button
+              type="button"
+              onClick={() => setLegalTab('about')}
+              className="hover:text-white transition-colors cursor-pointer"
+            >
+              About
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalTab('privacy')}
+              className="hover:text-white transition-colors cursor-pointer"
+            >
+              Privacy
+            </button>
           </div>
         </div>
       </footer>
@@ -1092,6 +1130,7 @@ export default function App() {
           setUser(loggedInUser);
           setQuota(userQuota);
           refreshReferrals();
+          chartApi.getSiteRatings().then(setSiteRatings).catch(() => {});
           showNotice('success', `Welcome to PNG TOP 20 MUSIC CHART, @${loggedInUser.username}.`);
         }}
       />
@@ -1109,6 +1148,12 @@ export default function App() {
           setQuota(nextQuota);
           chartApi.getCharts().then(setCharts).catch(() => {});
         }}
+      />
+
+      <LegalModal
+        tab={legalTab}
+        onChangeTab={(nextTab) => setLegalTab(nextTab)}
+        onClose={() => setLegalTab(null)}
       />
     </div>
   );

@@ -225,6 +225,32 @@ app.get('/api/referrals', (req, res) => {
   res.json({ referrals: chartStore.getReferrals(userId) });
 });
 
+// Get website rating summary
+app.get('/api/ratings', (req, res) => {
+  const userId = getAuthenticatedUserId(req);
+  res.json(chartStore.getSiteRatings(userId));
+});
+
+// Submit or update website rating
+app.post('/api/ratings', (req, res) => {
+  const userId = getAuthenticatedUserId(req);
+  if (!userId) {
+    res.status(401).json({ error: 'Sign in with Gmail to rate the website.' });
+    return;
+  }
+  try {
+    const { rating, comment } = req.body || {};
+    const summary = chartStore.submitSiteRating(userId, {
+      rating: Number(rating),
+      comment: typeof comment === 'string' ? comment : '',
+    });
+    res.json(summary);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to submit rating.';
+    res.status(400).json({ error: message });
+  }
+});
+
 async function startServer() {
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
