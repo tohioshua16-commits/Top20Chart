@@ -857,6 +857,7 @@ class ChartStore {
       province: string;
       audioPreviewUrl?: string;
       coverUrl?: string;
+      initialVotes?: number;
     }
   ): { song: ChartSong; quota: WeeklyQuota } {
     const user = this.state.users.find((u) => u.id === userId);
@@ -896,6 +897,19 @@ class ChartStore {
       throw new Error('This song is already in the chart system. Search for it to cast a vote!');
     }
 
+    if (isAdmin) {
+      for (const song of this.state.songs) {
+        if (song.status === 'active' && song.submittedByUserId === 'seed-curator-png') {
+          song.status = 'archived';
+        }
+      }
+    }
+
+    const starterVotes =
+      isAdmin && typeof input.initialVotes === 'number' && Number.isFinite(input.initialVotes)
+        ? Math.min(100000, Math.max(1, Math.floor(input.initialVotes)))
+        : 1;
+
     const newSong: StoredSong = {
       id: `song-${crypto.randomUUID().slice(0, 8)}`,
       title,
@@ -907,7 +921,7 @@ class ChartStore {
       coverVariant: this.state.songs.length % 6,
       submittedByUserId: userId,
       weekKey: quota.weekKey,
-      votesCount: 1, // Enters the hidden Top 100 pool with 1 starter vote
+      votesCount: starterVotes,
       previousRank: null,
       peakRank: 100,
       weeksOnChart: 1,
@@ -918,11 +932,44 @@ class ChartStore {
     this.state.songs.push(newSong);
     this.saveState();
 
-    const pool = this.getRankedPool();
-    const idx = pool.findIndex((s) => s.id === newSong.id);
+    const allActive = this.getSortedActiveSongs();
+    const idx = allActive.findIndex((s) => s.id === newSong.id);
     return {
-      song: this.toChartSong(newSong, idx === -1 ? null : idx),
+      song: this.toChartSong(newSong, idx !== -1 && idx < 100 ? idx : null),
       quota: this.getUserQuota(userId),
+    };
+  }
+
+  deleteSong(userId: string, songId: string): PublicChartResponse {
+    const user = this.state.users.find((u) => u.id === userId);
+    if (!this.isUserAdmin(user)) {
+      throw new Error('Admin access required to remove songs.');
+    }
+    const song = this.state.songs.find((s) => s.id === songId && s.status === 'active');
+    if (!song) {
+      throw new Error('Song not found on the chart.');
+    }
+    song.status = 'archived';
+    this.saveState();
+    return this.getPublicCharts();
+  }
+
+  clearDemoSongs(userId: string): { charts: PublicChartResponse; removedCount: number } {
+    const user = this.state.users.find((u) => u.id === userId);
+    if (!this.isUserAdmin(user)) {
+      throw new Error('Admin access required to clear sample songs.');
+    }
+    let removedCount = 0;
+    for (const song of this.state.songs) {
+      if (song.status === 'active' && song.submittedByUserId === 'seed-curator-png') {
+        song.status = 'archived';
+        removedCount += 1;
+      }
+    }
+    this.saveState();
+    return {
+      charts: this.getPublicCharts(),
+      removedCount,
     };
   }
 

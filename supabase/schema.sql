@@ -414,13 +414,16 @@ end;
 $$;
 
 -- Atomic Weekly Song Submission (1/week standard, 3/week at 1000+ points, unlimited for Admin)
+drop function if exists public.submit_chart_song(text, text, text, text, text, text);
+drop function if exists public.submit_chart_song(text, text, text, text, text, text, integer);
 create or replace function public.submit_chart_song(
   p_title text,
   p_artist text,
   p_genre text,
   p_province text,
   p_audio_preview_url text default '',
-  p_cover_url text default ''
+  p_cover_url text default '',
+  p_initial_votes integer default 1
 )
 returns uuid
 language plpgsql
@@ -435,6 +438,7 @@ declare
   user_email text := '';
   sub_limit integer;
   used_subs integer;
+  starter_votes integer := 1;
   new_song_id uuid;
 begin
   if uid is null then
@@ -450,7 +454,15 @@ begin
     raise exception 'Complete your profile before submitting a song.';
   end if;
 
-  if not coalesce(user_is_admin, false) and user_email <> 'maljosh16@gmail.com' then
+  if coalesce(user_is_admin, false) or user_email = 'maljosh16@gmail.com' then
+    update public.songs
+    set status = 'archived'
+    where status = 'active'
+      and submitted_by is null
+      and week_key in ('2026-W01', '2025-W52');
+
+    starter_votes := least(100000, greatest(1, coalesce(p_initial_votes, 1)));
+  else
     sub_limit := case when user_points >= 1000 then 3 else 1 end;
 
     select count(*) into used_subs
@@ -463,15 +475,79 @@ begin
   end if;
 
   insert into public.songs (
-    title, artist, genre, province, audio_preview_url, cover_url, submitted_by, week_key
+    title, artist, genre, province, audio_preview_url, cover_url, submitted_by, week_key, votes_count
   )
   values (
     trim(p_title), trim(p_artist), trim(p_genre), trim(p_province),
-    coalesce(trim(p_audio_preview_url), ''), coalesce(p_cover_url, ''), uid, wk
+    coalesce(trim(p_audio_preview_url), ''), coalesce(p_cover_url, ''), uid, wk, starter_votes
   )
   returning id into new_song_id;
 
   return new_song_id;
+end;
+$$;
+
+-- Admin: Archive/Remove a song from active charts
+create or replace function public.admin_delete_song(target_song_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+  user_is_admin boolean := false;
+  user_email text := '';
+begin
+  if uid is null then
+    raise exception 'Sign in as Admin first.';
+  end if;
+
+  select is_admin, lower(email) into user_is_admin, user_email
+  from public.profiles where id = uid;
+
+  if not coalesce(user_is_admin, false) and user_email <> 'maljosh16@gmail.com' then
+    raise exception 'Admin access required to remove songs.';
+  end if;
+
+  update public.songs
+  set status = 'archived'
+  where id = target_song_id and status = 'active';
+
+  return public.get_public_charts();
+end;
+$$;
+
+-- Admin: Clear initial sample demo songs so only real tracks display
+create or replace function public.admin_clear_demo_songs()
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+  user_is_admin boolean := false;
+  user_email text := '';
+begin
+  if uid is null then
+    raise exception 'Sign in as Admin first.';
+  end if;
+
+  select is_admin, lower(email) into user_is_admin, user_email
+  from public.profiles where id = uid;
+
+  if not coalesce(user_is_admin, false) and user_email <> 'maljosh16@gmail.com' then
+    raise exception 'Admin access required to clear sample songs.';
+  end if;
+
+  update public.songs
+  set status = 'archived'
+  where status = 'active'
+    and submitted_by is null
+    and week_key in ('2026-W01', '2025-W52');
+
+  return public.get_public_charts();
 end;
 $$;
 
@@ -520,7 +596,9 @@ grant execute on function public.get_public_charts() to anon, authenticated;
 grant execute on function public.search_chart_songs(text) to anon, authenticated;
 grant execute on function public.get_chart_song(uuid) to anon, authenticated;
 grant execute on function public.cast_chart_vote(uuid) to authenticated;
-grant execute on function public.submit_chart_song(text, text, text, text, text, text) to authenticated;
+grant execute on function public.submit_chart_song(text, text, text, text, text, text, integer) to authenticated;
+grant execute on function public.admin_delete_song(uuid) to authenticated;
+grant execute on function public.admin_clear_demo_songs() to authenticated;
 grant execute on function public.redeem_invite_code(text) to authenticated;
 
 -- Seed initial 30 tracks only if songs table is empty

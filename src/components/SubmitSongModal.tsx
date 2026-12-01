@@ -64,6 +64,7 @@ export function SubmitSongModal({
   const [province, setProvince] = useState(PROVINCES[0]);
   const [audioPreviewUrl, setAudioPreviewUrl] = useState('');
   const [coverUrl, setCoverUrl] = useState('');
+  const [initialVotes, setInitialVotes] = useState('1');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [createdSong, setCreatedSong] = useState<ChartSong | null>(null);
@@ -100,6 +101,7 @@ export function SubmitSongModal({
     setError(null);
     setSubmitting(true);
     try {
+      const parsedVotes = Number.parseInt(initialVotes, 10);
       const res = await chartApi.submitSong({
         title,
         artist,
@@ -107,6 +109,8 @@ export function SubmitSongModal({
         province,
         audioPreviewUrl,
         coverUrl,
+        initialVotes:
+          isAdmin && Number.isFinite(parsedVotes) && parsedVotes > 1 ? parsedVotes : undefined,
       });
       setCreatedSong(res.song);
       onSubmitted(res.song, res.quota);
@@ -114,6 +118,7 @@ export function SubmitSongModal({
       setArtist('');
       setAudioPreviewUrl('');
       setCoverUrl('');
+      setInitialVotes('1');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to submit song.');
     } finally {
@@ -166,9 +171,9 @@ export function SubmitSongModal({
                   {createdSong.title} — {createdSong.artist}
                 </p>
                 <p className="mt-2 text-sm text-neutral-700 leading-relaxed">
-                  Your song has been placed in the hidden Top 100 pool. As fans vote using search or
-                  your direct vote link, it will enter Hit Predictions (21st–25th) and then the Top
-                  20 Chart.
+                  {createdSong.rank !== null
+                    ? `Live on the chart now at position #${createdSong.rank}. Share the vote link below so fans can vote for it.`
+                    : 'Your song has been placed in the hidden Top 100 pool. As fans vote using search or your direct vote link, it will enter Hit Predictions (21st–25th) and then the Top 20 Chart.'}
                 </p>
               </div>
 
@@ -358,6 +363,26 @@ export function SubmitSongModal({
                     )}
                   </div>
                 </div>
+
+                {isAdmin && (
+                  <div>
+                    <label htmlFor="song-initial-votes" className="block text-sm font-semibold mb-1.5">
+                      Starting Votes (Admin Only)
+                    </label>
+                    <input
+                      id="song-initial-votes"
+                      type="number"
+                      min={1}
+                      max={100000}
+                      value={initialVotes}
+                      onChange={(e) => setInitialVotes(e.target.value)}
+                      className="w-full px-3.5 py-2.5 border border-neutral-300 text-sm font-mono-tabular focus:outline-none focus:border-[#0B0D0C]"
+                    />
+                    <p className="mt-1 text-xs text-neutral-500">
+                      Leave at 1 after clearing sample tracks, or set a vote count to order your launch Top 20.
+                    </p>
+                  </div>
+                )}
 
                 <button
                   type="submit"

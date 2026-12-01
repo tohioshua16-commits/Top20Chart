@@ -142,7 +142,7 @@ app.put('/api/profile', (req, res) => {
   }
 });
 
-// Submit a song (enters hidden Top 100 pool)
+// Submit a song (enters hidden Top 100 pool; Admin can submit unlimited songs)
 app.post('/api/songs', (req, res) => {
   const userId = getAuthenticatedUserId(req);
   if (!userId) {
@@ -150,7 +150,7 @@ app.post('/api/songs', (req, res) => {
     return;
   }
   try {
-    const { title, artist, genre, province, audioPreviewUrl, coverUrl } = req.body || {};
+    const { title, artist, genre, province, audioPreviewUrl, coverUrl, initialVotes } = req.body || {};
     const result = chartStore.submitSong(userId, {
       title: String(title || ''),
       artist: String(artist || ''),
@@ -158,11 +158,44 @@ app.post('/api/songs', (req, res) => {
       province: String(province || ''),
       audioPreviewUrl: typeof audioPreviewUrl === 'string' ? audioPreviewUrl : '',
       coverUrl: typeof coverUrl === 'string' ? coverUrl : '',
+      initialVotes: typeof initialVotes === 'number' ? initialVotes : undefined,
     });
     res.status(201).json(result);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unable to submit song.';
     res.status(400).json({ error: message });
+  }
+});
+
+// Admin: Remove a song from active charts
+app.delete('/api/admin/songs/:id', (req, res) => {
+  const userId = getAuthenticatedUserId(req);
+  if (!userId) {
+    res.status(401).json({ error: 'Sign in as Admin first.' });
+    return;
+  }
+  try {
+    const charts = chartStore.deleteSong(userId, req.params.id);
+    res.json({ charts });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to remove song.';
+    res.status(message.includes('Admin') ? 403 : 400).json({ error: message });
+  }
+});
+
+// Admin: Clear initial sample demo songs so only real songs display
+app.post('/api/admin/clear-demo-songs', (req, res) => {
+  const userId = getAuthenticatedUserId(req);
+  if (!userId) {
+    res.status(401).json({ error: 'Sign in as Admin first.' });
+    return;
+  }
+  try {
+    const result = chartStore.clearDemoSongs(userId);
+    res.json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to clear sample songs.';
+    res.status(message.includes('Admin') ? 403 : 400).json({ error: message });
   }
 });
 

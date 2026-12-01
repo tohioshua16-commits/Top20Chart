@@ -363,16 +363,21 @@ export const chartApi = {
     province: string;
     audioPreviewUrl?: string;
     coverUrl?: string;
+    initialVotes?: number;
   }) => {
     if (isSupabaseConfigured && supabase) {
-      const { data: newSongId, error } = await supabase.rpc('submit_chart_song', {
+      const rpcParams: Record<string, unknown> = {
         p_title: payload.title,
         p_artist: payload.artist,
         p_genre: payload.genre,
         p_province: payload.province,
         p_audio_preview_url: payload.audioPreviewUrl || '',
         p_cover_url: payload.coverUrl || '',
-      });
+      };
+      if (typeof payload.initialVotes === 'number' && payload.initialVotes > 1) {
+        rpcParams.p_initial_votes = Math.floor(payload.initialVotes);
+      }
+      const { data: newSongId, error } = await supabase.rpc('submit_chart_song', rpcParams);
       if (error) throw new Error(error.message);
       const [{ song }, session] = await Promise.all([
         chartApi.getSong(String(newSongId)),
@@ -384,6 +389,31 @@ export const chartApi = {
     return apiFetch<{ song: ChartSong; quota: WeeklyQuota }>('/api/songs', {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  adminDeleteSong: async (songId: string): Promise<{ charts: PublicChartResponse }> => {
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.rpc('admin_delete_song', { target_song_id: songId });
+      if (error) throw new Error(error.message);
+      return { charts: mapSupabaseChartPayload((data || {}) as Record<string, unknown>) };
+    }
+
+    return apiFetch<{ charts: PublicChartResponse }>(
+      `/api/admin/songs/${encodeURIComponent(songId)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  adminClearDemoSongs: async (): Promise<{ charts: PublicChartResponse }> => {
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.rpc('admin_clear_demo_songs');
+      if (error) throw new Error(error.message);
+      return { charts: mapSupabaseChartPayload((data || {}) as Record<string, unknown>) };
+    }
+
+    return apiFetch<{ charts: PublicChartResponse }>('/api/admin/clear-demo-songs', {
+      method: 'POST',
     });
   },
 

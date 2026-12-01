@@ -8,6 +8,7 @@ import {
   Check,
   Plus,
   Share2,
+  Trash2,
 } from 'lucide-react';
 import { chartApi } from './lib/api';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
@@ -42,6 +43,10 @@ export default function App() {
 
   const [highlightedSong, setHighlightedSong] = useState<ChartSong | null>(null);
   const [votingId, setVotingId] = useState<string | null>(null);
+  const [confirmClearDemo, setConfirmClearDemo] = useState(false);
+  const [clearingDemo, setClearingDemo] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [feedbackBanner, setFeedbackBanner] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -182,6 +187,44 @@ export default function App() {
       showNotice('error', err instanceof Error ? err.message : 'Search failed.');
     } finally {
       setSearching(false);
+    }
+  }
+
+  async function handleAdminDeleteSong(song: ChartSong) {
+    if (!user?.isAdmin) return;
+    setDeletingId(song.id);
+    try {
+      const res = await chartApi.adminDeleteSong(song.id);
+      setCharts(res.charts);
+      setSearchResults((prev) => prev.filter((item) => item.id !== song.id));
+      if (highlightedSong?.id === song.id) {
+        setHighlightedSong(null);
+      }
+      setConfirmDeleteId(null);
+      showNotice('success', `Removed "${song.title}" from the chart.`);
+    } catch (err) {
+      showNotice('error', err instanceof Error ? err.message : 'Could not remove song.');
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  async function handleAdminClearDemo() {
+    if (!user?.isAdmin) return;
+    setClearingDemo(true);
+    try {
+      const res = await chartApi.adminClearDemoSongs();
+      setCharts(res.charts);
+      setConfirmClearDemo(false);
+      if (hasSearched) {
+        const refreshed = await chartApi.searchSongs(searchQuery);
+        setSearchResults(refreshed.songs);
+      }
+      showNotice('success', 'Sample tracks cleared. Add your 20 real songs to fill the Top 20.');
+    } catch (err) {
+      showNotice('error', err instanceof Error ? err.message : 'Could not clear sample tracks.');
+    } finally {
+      setClearingDemo(false);
     }
   }
 
@@ -346,7 +389,7 @@ export default function App() {
                     Papua New Guinea&apos;s Official Fan-Powered Top 20
                   </h1>
                   <p className="text-base sm:text-lg text-neutral-300 max-w-2xl leading-relaxed">
-                    Submit your tracks to the hidden Top 100 pool, rally fans to break into Hit
+                    Submit your tracks to the Top 100 pool, rally fans to break into Hit
                     Predictions (21st–25th), and climb into the official Top 20 ranking.
                   </p>
                 </div>
@@ -611,6 +654,26 @@ export default function App() {
                             >
                               <Share2 className="w-4 h-4" />
                             </button>
+                            {user?.isAdmin &&
+                              (confirmDeleteId === song.id ? (
+                                <button
+                                  type="button"
+                                  disabled={deletingId === song.id}
+                                  onClick={() => handleAdminDeleteSong(song)}
+                                  className="px-3 py-2 bg-[#CE1126] text-white text-xs font-bold min-h-[40px] whitespace-nowrap"
+                                >
+                                  {deletingId === song.id ? '...' : 'Confirm'}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(song.id)}
+                                  aria-label={`Remove ${song.title}`}
+                                  className="p-2 border border-neutral-300 text-neutral-500 hover:text-[#CE1126] hover:border-[#CE1126] min-h-[40px] min-w-[40px] flex items-center justify-center"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              ))}
                             <button
                               type="button"
                               disabled={votingId === song.id || alreadyVoted}
@@ -653,15 +716,72 @@ export default function App() {
               </div>
             </div>
 
+            {user?.isAdmin && (
+              <div className="mt-5 p-4 bg-neutral-50 border border-[#0B0D0C] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-xs sm:text-sm text-[#0B0D0C]">
+                  <span className="font-bold text-[#007A33]">Admin Mode:</span>{' '}
+                  Songs you add automatically replace sample tracks on the Top 20 until fans submit and vote.
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setSubmitModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#007A33] hover:bg-[#006228] text-white text-xs font-bold whitespace-nowrap min-h-[38px]"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Song</span>
+                  </button>
+                  {confirmClearDemo ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={clearingDemo}
+                        onClick={handleAdminClearDemo}
+                        className="px-3.5 py-2 bg-[#CE1126] hover:bg-[#a80d1e] text-white text-xs font-bold whitespace-nowrap min-h-[38px]"
+                      >
+                        {clearingDemo ? 'Clearing...' : 'Confirm Clear Sample Songs'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearDemo(false)}
+                        className="px-3 py-2 border border-neutral-300 bg-white text-xs font-semibold text-neutral-700 hover:text-[#0B0D0C] min-h-[38px]"
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearDemo(true)}
+                      className="px-3.5 py-2 border border-neutral-300 bg-white hover:border-[#CE1126] hover:text-[#CE1126] text-xs font-semibold text-[#0B0D0C] whitespace-nowrap min-h-[38px]"
+                    >
+                      Clear Sample Songs
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             {loadingCharts ? (
               <div className="py-16 text-center text-sm text-neutral-500">
                 Loading official Top 20 rankings...
               </div>
             ) : top20List.length === 0 ? (
-              <div className="py-12 border-b border-neutral-200 text-sm text-neutral-600">
-                No chart entries are loaded yet. If you just connected Supabase, paste and run{' '}
-                <span className="font-mono-tabular font-semibold">supabase/schema.sql</span> in your
-                Supabase SQL Editor to initialize the chart tables and songs.
+              <div className="py-12 border-b border-neutral-200 text-sm text-neutral-600 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <span>
+                  {user?.isAdmin
+                    ? 'No active songs on the chart yet. Add your real PNG songs and artists to launch the Top 20.'
+                    : 'No chart entries are loaded yet. If you just connected Supabase, run supabase/schema.sql in your Supabase SQL Editor.'}
+                </span>
+                {user?.isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setSubmitModalOpen(true)}
+                    className="px-5 py-2.5 bg-[#007A33] hover:bg-[#006228] text-white text-xs font-bold whitespace-nowrap self-start sm:self-auto"
+                  >
+                    Add First Song
+                  </button>
+                )}
               </div>
             ) : (
               <div className="divide-y divide-neutral-200">
@@ -750,6 +870,27 @@ export default function App() {
                             <Share2 className="w-4 h-4" />
                           </button>
 
+                          {user?.isAdmin &&
+                            (confirmDeleteId === song.id ? (
+                              <button
+                                type="button"
+                                disabled={deletingId === song.id}
+                                onClick={() => handleAdminDeleteSong(song)}
+                                className="px-3 py-2.5 bg-[#CE1126] text-white text-xs font-bold min-h-[40px] whitespace-nowrap"
+                              >
+                                {deletingId === song.id ? '...' : 'Confirm'}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(song.id)}
+                                aria-label={`Remove ${song.title}`}
+                                className="p-2.5 border border-neutral-200 text-neutral-500 hover:text-[#CE1126] hover:border-[#CE1126] transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            ))}
+
                           <button
                             type="button"
                             disabled={votingId === song.id || alreadyVoted}
@@ -799,6 +940,11 @@ export default function App() {
               </p>
             </div>
 
+            {hitPredictionsList.length === 0 ? (
+              <div className="pt-8 text-sm text-neutral-400">
+                Hit Predictions (positions 21st–25th) will appear automatically once more than 20 tracks are active on the chart.
+              </div>
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-5 gap-4 pt-8">
               {hitPredictionsList.slice(0, 5).map((song) => {
                 const alreadyVoted = Boolean(quota?.votedSongIds.includes(song.id));
@@ -840,23 +986,46 @@ export default function App() {
                       <span className="font-mono-tabular text-xs font-semibold text-[#0B0D0C]">
                         {song.votesCount.toLocaleString()} votes
                       </span>
-                      <button
-                        type="button"
-                        disabled={votingId === song.id || alreadyVoted}
-                        onClick={() => handleVote(song.id)}
-                        className={`px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap min-h-[40px] ${
-                          alreadyVoted
-                            ? 'bg-[#007A33]/10 text-[#007A33] border border-[#007A33]'
-                            : 'bg-[#007A33] hover:bg-[#006228] text-white'
-                        }`}
-                      >
-                        {alreadyVoted ? 'Voted' : 'Vote'}
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        {user?.isAdmin &&
+                          (confirmDeleteId === song.id ? (
+                            <button
+                              type="button"
+                              disabled={deletingId === song.id}
+                              onClick={() => handleAdminDeleteSong(song)}
+                              className="px-2.5 py-2 bg-[#CE1126] text-white text-xs font-bold min-h-[40px] whitespace-nowrap"
+                            >
+                              {deletingId === song.id ? '...' : 'Confirm'}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(song.id)}
+                              aria-label={`Remove ${song.title}`}
+                              className="p-2 border border-neutral-200 text-neutral-500 hover:text-[#CE1126] hover:border-[#CE1126] min-h-[40px] min-w-[40px] flex items-center justify-center"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          ))}
+                        <button
+                          type="button"
+                          disabled={votingId === song.id || alreadyVoted}
+                          onClick={() => handleVote(song.id)}
+                          className={`px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap min-h-[40px] ${
+                            alreadyVoted
+                              ? 'bg-[#007A33]/10 text-[#007A33] border border-[#007A33]'
+                              : 'bg-[#007A33] hover:bg-[#006228] text-white'
+                          }`}
+                        >
+                          {alreadyVoted ? 'Voted' : 'Vote'}
+                        </button>
+                      </div>
                     </div>
                   </article>
                 );
               })}
             </div>
+            )}
           </div>
         </section>
 
@@ -894,8 +1063,8 @@ export default function App() {
               PNG TOP 20 MUSIC CHART
             </p>
             <p className="text-xs text-neutral-400">
-              Fan-driven rankings · Submitted tracks enter the hidden Top 100 pool before reaching
-              Hit Predictions (21–25) and Top 20.
+              Fan-driven rankings · Submitted tracks enter the Top 100 before reaching
+              Hit Predictions and Top 20.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-6 text-xs text-neutral-300">
