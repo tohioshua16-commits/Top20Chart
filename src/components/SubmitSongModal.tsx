@@ -322,9 +322,12 @@ export function SubmitSongModal({
                     type="url"
                     value={audioPreviewUrl}
                     onChange={(e) => setAudioPreviewUrl(e.target.value)}
-                    placeholder="https://youtube.com/... or SoundCloud / Audiomack URL"
+                    placeholder="https://youtube.com/watch?v=... or Spotify / SoundCloud / Audiomack / .mp3"
                     className="w-full px-3.5 py-2.5 border border-neutral-300 text-sm focus:outline-none focus:border-[#0B0D0C]"
                   />
+                  <p className="mt-1 text-xs text-neutral-500">
+                    Paste a YouTube, Spotify, SoundCloud, Audiomack, or direct .mp3 link so fans can listen directly on the chart.
+                  </p>
                 </div>
 
                 <div>

@@ -4,7 +4,8 @@ import {
   ChevronUp,
   ChevronDown,
   Minus,
-  ExternalLink,
+  Play,
+  Square,
   Check,
   Plus,
   Share2,
@@ -19,6 +20,7 @@ import { InviteSection } from './components/InviteSection';
 import { ProfileSection } from './components/ProfileSection';
 import { SiteRatingSection } from './components/SiteRatingSection';
 import { LegalModal } from './components/LegalModal';
+import { SongPlayer, parsePlayableMedia } from './components/SongPlayer';
 import type {
   ChartSong,
   PublicChartResponse,
@@ -47,6 +49,10 @@ export default function App() {
   const [hasSearched, setHasSearched] = useState(false);
 
   const [highlightedSong, setHighlightedSong] = useState<ChartSong | null>(null);
+  const [playingTrack, setPlayingTrack] = useState<{
+    song: ChartSong;
+    zone: 'spotlight' | 'shared' | 'search' | 'top20' | 'predictions';
+  } | null>(null);
   const [votingId, setVotingId] = useState<string | null>(null);
   const [confirmClearDemo, setConfirmClearDemo] = useState(false);
   const [clearingDemo, setClearingDemo] = useState(false);
@@ -212,6 +218,9 @@ export default function App() {
       if (highlightedSong?.id === song.id) {
         setHighlightedSong(null);
       }
+      if (playingTrack?.song.id === song.id) {
+        setPlayingTrack(null);
+      }
       setConfirmDeleteId(null);
       showNotice('success', `Removed "${song.title}" from the chart.`);
     } catch (err) {
@@ -245,6 +254,15 @@ export default function App() {
     navigator.clipboard.writeText(shareUrl).then(() => {
       showNotice('success', `Direct vote link copied for "${song.title}".`);
     });
+  }
+
+  function togglePlay(
+    song: ChartSong,
+    zone: 'spotlight' | 'shared' | 'search' | 'top20' | 'predictions'
+  ) {
+    setPlayingTrack((prev) =>
+      prev && prev.song.id === song.id && prev.zone === zone ? null : { song, zone }
+    );
   }
 
   function renderMovement(song: ChartSong) {
@@ -484,29 +502,60 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="pt-4 border-t border-neutral-200 flex items-center justify-between gap-4">
+                    <div className="pt-4 border-t border-neutral-200 flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <p className="text-xs text-neutral-500">Total Fan Votes</p>
                         <p className="font-mono-tabular text-2xl font-bold text-[#0B0D0C]">
                           {numberOne.votesCount.toLocaleString()}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        disabled={
-                          votingId === numberOne.id ||
-                          Boolean(quota?.votedSongIds.includes(numberOne.id))
-                        }
-                        onClick={() => handleVote(numberOne.id)}
-                        className={`px-5 py-2.5 text-xs font-bold tracking-wide transition-colors whitespace-nowrap min-h-[40px] ${
-                          quota?.votedSongIds.includes(numberOne.id)
-                            ? 'bg-[#007A33]/10 text-[#007A33] border border-[#007A33]'
-                            : 'bg-[#0B0D0C] hover:bg-[#CE1126] text-white'
-                        }`}
-                      >
-                        {quota?.votedSongIds.includes(numberOne.id) ? 'Voted' : 'Vote #1'}
-                      </button>
+                      <div className="flex items-center gap-2">
+                        {parsePlayableMedia(numberOne.audioPreviewUrl) && (
+                          <button
+                            type="button"
+                            onClick={() => togglePlay(numberOne, 'spotlight')}
+                            className={`inline-flex items-center gap-1.5 px-4 py-2.5 border text-xs font-bold transition-colors whitespace-nowrap min-h-[40px] ${
+                              playingTrack?.zone === 'spotlight' &&
+                              playingTrack.song.id === numberOne.id
+                                ? 'bg-[#007A33] border-[#007A33] text-white'
+                                : 'bg-white border-[#0B0D0C] text-[#0B0D0C] hover:bg-neutral-100'
+                            }`}
+                          >
+                            {playingTrack?.zone === 'spotlight' &&
+                            playingTrack.song.id === numberOne.id ? (
+                              <>
+                                <Square className="w-3.5 h-3.5 fill-current" />
+                                <span>Stop</span>
+                              </>
+                            ) : (
+                              <>
+                                <Play className="w-3.5 h-3.5 fill-current" />
+                                <span>Listen</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={
+                            votingId === numberOne.id ||
+                            Boolean(quota?.votedSongIds.includes(numberOne.id))
+                          }
+                          onClick={() => handleVote(numberOne.id)}
+                          className={`px-5 py-2.5 text-xs font-bold tracking-wide transition-colors whitespace-nowrap min-h-[40px] ${
+                            quota?.votedSongIds.includes(numberOne.id)
+                              ? 'bg-[#007A33]/10 text-[#007A33] border border-[#007A33]'
+                              : 'bg-[#0B0D0C] hover:bg-[#CE1126] text-white'
+                          }`}
+                        >
+                          {quota?.votedSongIds.includes(numberOne.id) ? 'Voted' : 'Vote #1'}
+                        </button>
+                      </div>
                     </div>
+                    {playingTrack?.zone === 'spotlight' &&
+                      playingTrack.song.id === numberOne.id && (
+                        <SongPlayer song={numberOne} onClose={() => setPlayingTrack(null)} />
+                      )}
                   </div>
                 ) : (
                   <div className="w-full bg-white/10 p-6 flex items-center justify-center text-sm text-neutral-300">
@@ -521,54 +570,85 @@ export default function App() {
         {/* Direct Shared Song Spotlight (when opened via ?song=id) */}
         {highlightedSong && (
           <section className="border-b border-neutral-200 bg-[#007A33]/5">
-            <div className="max-w-[1200px] mx-auto px-6 py-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-4 min-w-0">
-                <CoverArt
-                  coverUrl={highlightedSong.coverUrl}
-                  title={highlightedSong.title}
-                  artist={highlightedSong.artist}
-                  variant={highlightedSong.coverVariant}
-                  className="w-14 h-14"
-                />
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-[#007A33]">
-                    {highlightedSong.rank !== null
-                      ? `Chart Position #${highlightedSong.rank}`
-                      : 'Submitted Track · Rising in Top 100 Pool'}
-                  </p>
-                  <p className="font-display text-2xl font-bold text-[#0B0D0C] truncate">
-                    {highlightedSong.title} — {highlightedSong.artist}
-                  </p>
-                  <p className="text-xs text-neutral-600">
-                    {highlightedSong.genre} · {highlightedSong.province} ·{' '}
-                    <span className="font-mono-tabular font-semibold">
-                      {highlightedSong.votesCount.toLocaleString()} votes
-                    </span>
-                  </p>
+            <div className="max-w-[1200px] mx-auto px-6 py-5">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-4 min-w-0">
+                  <CoverArt
+                    coverUrl={highlightedSong.coverUrl}
+                    title={highlightedSong.title}
+                    artist={highlightedSong.artist}
+                    variant={highlightedSong.coverVariant}
+                    className="w-14 h-14"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[#007A33]">
+                      {highlightedSong.rank !== null
+                        ? `Chart Position #${highlightedSong.rank}`
+                        : 'Submitted Track · Rising in Top 100 Pool'}
+                    </p>
+                    <p className="font-display text-2xl font-bold text-[#0B0D0C] truncate">
+                      {highlightedSong.title} — {highlightedSong.artist}
+                    </p>
+                    <p className="text-xs text-neutral-600">
+                      {highlightedSong.genre} · {highlightedSong.province} ·{' '}
+                      <span className="font-mono-tabular font-semibold">
+                        {highlightedSong.votesCount.toLocaleString()} votes
+                      </span>
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  {parsePlayableMedia(highlightedSong.audioPreviewUrl) && (
+                    <button
+                      type="button"
+                      onClick={() => togglePlay(highlightedSong, 'shared')}
+                      className={`inline-flex items-center gap-1.5 px-4 py-2.5 border text-xs font-bold transition-colors whitespace-nowrap min-h-[40px] ${
+                        playingTrack?.zone === 'shared' &&
+                        playingTrack.song.id === highlightedSong.id
+                          ? 'bg-[#007A33] border-[#007A33] text-white'
+                          : 'bg-white border-[#0B0D0C] text-[#0B0D0C] hover:bg-neutral-100'
+                      }`}
+                    >
+                      {playingTrack?.zone === 'shared' &&
+                      playingTrack.song.id === highlightedSong.id ? (
+                        <>
+                          <Square className="w-3.5 h-3.5 fill-current" />
+                          <span>Stop</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                          <span>Listen</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={
+                      votingId === highlightedSong.id ||
+                      Boolean(quota?.votedSongIds.includes(highlightedSong.id))
+                    }
+                    onClick={() => handleVote(highlightedSong.id)}
+                    className="px-5 py-2.5 bg-[#CE1126] hover:bg-[#a80d1e] disabled:opacity-60 text-white text-xs font-bold transition-colors whitespace-nowrap min-h-[40px]"
+                  >
+                    {quota?.votedSongIds.includes(highlightedSong.id)
+                      ? 'Voted This Week'
+                      : 'Vote for This Song'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHighlightedSong(null)}
+                    className="px-3 py-2 text-xs font-semibold text-neutral-600 hover:text-[#0B0D0C]"
+                  >
+                    Close
+                  </button>
                 </div>
               </div>
-              <div className="flex items-center gap-3 shrink-0">
-                <button
-                  type="button"
-                  disabled={
-                    votingId === highlightedSong.id ||
-                    Boolean(quota?.votedSongIds.includes(highlightedSong.id))
-                  }
-                  onClick={() => handleVote(highlightedSong.id)}
-                  className="px-5 py-2.5 bg-[#CE1126] hover:bg-[#a80d1e] disabled:opacity-60 text-white text-xs font-bold transition-colors whitespace-nowrap min-h-[40px]"
-                >
-                  {quota?.votedSongIds.includes(highlightedSong.id)
-                    ? 'Voted This Week'
-                    : 'Vote for This Song'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setHighlightedSong(null)}
-                  className="px-3 py-2 text-xs font-semibold text-neutral-600 hover:text-[#0B0D0C]"
-                >
-                  Close
-                </button>
-              </div>
+              {playingTrack?.zone === 'shared' &&
+                playingTrack.song.id === highlightedSong.id && (
+                  <SongPlayer song={highlightedSong} onClose={() => setPlayingTrack(null)} />
+                )}
             </div>
           </section>
         )}
@@ -624,81 +704,112 @@ export default function App() {
                   <div className="divide-y divide-neutral-200">
                     {searchResults.map((song) => {
                       const alreadyVoted = Boolean(quota?.votedSongIds.includes(song.id));
+                      const playable = Boolean(parsePlayableMedia(song.audioPreviewUrl));
+                      const isPlaying =
+                        playingTrack?.zone === 'search' && playingTrack.song.id === song.id;
                       return (
-                        <div
-                          key={song.id}
-                          className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                        >
-                          <div className="flex items-center gap-3.5 min-w-0">
-                            <CoverArt
-                              coverUrl={song.coverUrl}
-                              title={song.title}
-                              artist={song.artist}
-                              variant={song.coverVariant}
-                              className="w-12 h-12"
-                            />
-                            <div className="min-w-0">
-                              <p className="font-semibold text-sm text-[#0B0D0C] truncate">
-                                {song.title}
-                              </p>
-                              <p className="text-xs text-neutral-600 truncate">
-                                {song.artist} · {song.genre} · {song.province}
-                              </p>
-                              <p className="text-xs text-neutral-500 mt-0.5">
-                                {song.chartZone === 'top20'
-                                  ? `Top 20 · Rank #${song.rank}`
-                                  : song.chartZone === 'hit_predictions'
-                                  ? `Hit Predictions · Rank #${song.rank}`
-                                  : 'Rising Submission (Hidden Top 100 Pool)'}
-                              </p>
+                        <div key={song.id} className="p-4">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                            <div className="flex items-center gap-3.5 min-w-0">
+                              <CoverArt
+                                coverUrl={song.coverUrl}
+                                title={song.title}
+                                artist={song.artist}
+                                variant={song.coverVariant}
+                                className="w-12 h-12"
+                              />
+                              <div className="min-w-0">
+                                <p className="font-semibold text-sm text-[#0B0D0C] truncate">
+                                  {song.title}
+                                </p>
+                                <p className="text-xs text-neutral-600 truncate">
+                                  {song.artist} · {song.genre} · {song.province}
+                                </p>
+                                <p className="text-xs text-neutral-500 mt-0.5">
+                                  {song.chartZone === 'top20'
+                                    ? `Top 20 · Rank #${song.rank}`
+                                    : song.chartZone === 'hit_predictions'
+                                    ? `Hit Predictions · Rank #${song.rank}`
+                                    : 'Rising Submission (Hidden Top 100 Pool)'}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                              <span className="font-mono-tabular text-sm font-semibold text-[#0B0D0C] mr-1">
+                                {song.votesCount.toLocaleString()} votes
+                              </span>
+                              {playable && (
+                                <button
+                                  type="button"
+                                  onClick={() => togglePlay(song, 'search')}
+                                  aria-label={
+                                    isPlaying ? `Stop ${song.title}` : `Listen to ${song.title}`
+                                  }
+                                  className={`inline-flex items-center gap-1.5 px-3 py-2 border text-xs font-bold transition-colors min-h-[40px] whitespace-nowrap ${
+                                    isPlaying
+                                      ? 'bg-[#007A33] border-[#007A33] text-white'
+                                      : 'border-neutral-300 text-[#0B0D0C] hover:border-[#0B0D0C]'
+                                  }`}
+                                >
+                                  {isPlaying ? (
+                                    <>
+                                      <Square className="w-3.5 h-3.5 fill-current" />
+                                      <span>Stop</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Play className="w-3.5 h-3.5 fill-current" />
+                                      <span>Listen</span>
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleShareSong(song)}
+                                aria-label={`Copy vote link for ${song.title}`}
+                                className="p-2 border border-neutral-300 text-neutral-600 hover:text-[#0B0D0C] hover:border-[#0B0D0C] min-h-[40px] min-w-[40px] flex items-center justify-center"
+                              >
+                                <Share2 className="w-4 h-4" />
+                              </button>
+                              {user?.isAdmin &&
+                                (confirmDeleteId === song.id ? (
+                                  <button
+                                    type="button"
+                                    disabled={deletingId === song.id}
+                                    onClick={() => handleAdminDeleteSong(song)}
+                                    className="px-3 py-2 bg-[#CE1126] text-white text-xs font-bold min-h-[40px] whitespace-nowrap"
+                                  >
+                                    {deletingId === song.id ? '...' : 'Confirm'}
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(song.id)}
+                                    aria-label={`Remove ${song.title}`}
+                                    className="p-2 border border-neutral-300 text-neutral-500 hover:text-[#CE1126] hover:border-[#CE1126] min-h-[40px] min-w-[40px] flex items-center justify-center"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                ))}
+                              <button
+                                type="button"
+                                disabled={votingId === song.id || alreadyVoted}
+                                onClick={() => handleVote(song.id)}
+                                className={`px-4 py-2 text-xs font-bold transition-colors whitespace-nowrap min-h-[40px] ${
+                                  alreadyVoted
+                                    ? 'bg-[#007A33]/10 text-[#007A33] border border-[#007A33]'
+                                    : 'bg-[#CE1126] hover:bg-[#a80d1e] text-white'
+                                }`}
+                              >
+                                {alreadyVoted ? 'Voted' : 'Vote'}
+                              </button>
                             </div>
                           </div>
-
-                          <div className="flex items-center gap-3 shrink-0">
-                            <span className="font-mono-tabular text-sm font-semibold text-[#0B0D0C]">
-                              {song.votesCount.toLocaleString()} votes
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleShareSong(song)}
-                              aria-label={`Copy vote link for ${song.title}`}
-                              className="p-2 border border-neutral-300 text-neutral-600 hover:text-[#0B0D0C] hover:border-[#0B0D0C] min-h-[40px] min-w-[40px] flex items-center justify-center"
-                            >
-                              <Share2 className="w-4 h-4" />
-                            </button>
-                            {user?.isAdmin &&
-                              (confirmDeleteId === song.id ? (
-                                <button
-                                  type="button"
-                                  disabled={deletingId === song.id}
-                                  onClick={() => handleAdminDeleteSong(song)}
-                                  className="px-3 py-2 bg-[#CE1126] text-white text-xs font-bold min-h-[40px] whitespace-nowrap"
-                                >
-                                  {deletingId === song.id ? '...' : 'Confirm'}
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteId(song.id)}
-                                  aria-label={`Remove ${song.title}`}
-                                  className="p-2 border border-neutral-300 text-neutral-500 hover:text-[#CE1126] hover:border-[#CE1126] min-h-[40px] min-w-[40px] flex items-center justify-center"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              ))}
-                            <button
-                              type="button"
-                              disabled={votingId === song.id || alreadyVoted}
-                              onClick={() => handleVote(song.id)}
-                              className={`px-4 py-2 text-xs font-bold transition-colors whitespace-nowrap min-h-[40px] ${
-                                alreadyVoted
-                                  ? 'bg-[#007A33]/10 text-[#007A33] border border-[#007A33]'
-                                  : 'bg-[#CE1126] hover:bg-[#a80d1e] text-white'
-                              }`}
-                            >
-                              {alreadyVoted ? 'Voted' : 'Vote'}
-                            </button>
-                          </div>
+                          {isPlaying && (
+                            <SongPlayer song={song} onClose={() => setPlayingTrack(null)} />
+                          )}
                         </div>
                       );
                     })}
@@ -800,132 +911,155 @@ export default function App() {
                 {top20List.map((song) => {
                   const alreadyVoted = Boolean(quota?.votedSongIds.includes(song.id));
                   const isTopThree = (song.rank ?? 99) <= 3;
+                  const playable = Boolean(parsePlayableMedia(song.audioPreviewUrl));
+                  const isPlaying =
+                    playingTrack?.zone === 'top20' && playingTrack.song.id === song.id;
 
                   return (
                     <div
                       key={song.id}
-                      className="py-4 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-neutral-50/80 transition-colors px-2 -mx-2"
+                      className="py-4 hover:bg-neutral-50/80 transition-colors px-2 -mx-2"
                     >
-                      <div className="flex items-center gap-4 sm:gap-5 min-w-0 flex-1">
-                        {/* Rank Number */}
-                        <div className="w-12 sm:w-14 shrink-0 text-center">
-                          <span
-                            className={`font-display font-extrabold leading-none font-mono-tabular ${
-                              isTopThree
-                                ? 'text-3xl sm:text-4xl text-[#CE1126]'
-                                : 'text-2xl sm:text-3xl text-[#0B0D0C]'
-                            }`}
-                          >
-                            {String(song.rank).padStart(2, '0')}
-                          </span>
-                          <div className="mt-1 flex justify-center">{renderMovement(song)}</div>
-                        </div>
+                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                        <div className="flex items-center gap-4 sm:gap-5 min-w-0 flex-1">
+                          {/* Rank Number */}
+                          <div className="w-12 sm:w-14 shrink-0 text-center">
+                            <span
+                              className={`font-display font-extrabold leading-none font-mono-tabular ${
+                                isTopThree
+                                  ? 'text-3xl sm:text-4xl text-[#CE1126]'
+                                  : 'text-2xl sm:text-3xl text-[#0B0D0C]'
+                              }`}
+                            >
+                              {String(song.rank).padStart(2, '0')}
+                            </span>
+                            <div className="mt-1 flex justify-center">{renderMovement(song)}</div>
+                          </div>
 
-                        {/* Cover Art */}
-                        <CoverArt
-                          coverUrl={song.coverUrl}
-                          title={song.title}
-                          artist={song.artist}
-                          variant={song.coverVariant}
-                          className="w-14 h-14 sm:w-16 sm:h-16"
-                        />
+                          {/* Cover Art */}
+                          <CoverArt
+                            coverUrl={song.coverUrl}
+                            title={song.title}
+                            artist={song.artist}
+                            variant={song.coverVariant}
+                            className="w-14 h-14 sm:w-16 sm:h-16"
+                          />
 
-                        {/* Title & Unboxed Inline Metadata */}
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
+                          {/* Title & Unboxed Inline Metadata */}
+                          <div className="min-w-0 flex-1">
                             <h3 className="font-display text-xl sm:text-2xl font-bold text-[#0B0D0C] truncate">
                               {song.title}
                             </h3>
-                            {song.audioPreviewUrl && (
-                              <a
-                                href={song.audioPreviewUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                aria-label={`Listen to ${song.title}`}
-                                className="text-neutral-400 hover:text-[#007A33] shrink-0"
-                              >
-                                <ExternalLink className="w-4 h-4" />
-                              </a>
-                            )}
+                            <p className="text-sm font-semibold text-neutral-800 truncate">
+                              {song.artist}
+                            </p>
+                            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-500">
+                              <span>{song.genre}</span>
+                              <span aria-hidden="true">·</span>
+                              <span>{song.province}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono-tabular">
+                                Peak #{song.peakRank} · {song.weeksOnChart} wks
+                              </span>
+                            </div>
                           </div>
-                          <p className="text-sm font-semibold text-neutral-800 truncate">
-                            {song.artist}
-                          </p>
-                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-500">
-                            <span>{song.genre}</span>
-                            <span aria-hidden="true">·</span>
-                            <span>{song.province}</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-mono-tabular">
-                              Peak #{song.peakRank} · {song.weeksOnChart} wks
-                            </span>
+                        </div>
+
+                        {/* Votes & Action */}
+                        <div className="flex items-center justify-between md:justify-end gap-4 pl-16 md:pl-0 shrink-0">
+                          <div className="text-left md:text-right">
+                            <p className="font-mono-tabular text-lg font-bold text-[#0B0D0C]">
+                              {song.votesCount.toLocaleString()}
+                            </p>
+                            <p className="text-xs text-neutral-500">votes</p>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            {playable && (
+                              <button
+                                type="button"
+                                onClick={() => togglePlay(song, 'top20')}
+                                aria-label={
+                                  isPlaying ? `Stop ${song.title}` : `Listen to ${song.title}`
+                                }
+                                className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 border text-xs font-bold transition-colors whitespace-nowrap min-h-[40px] ${
+                                  isPlaying
+                                    ? 'bg-[#007A33] border-[#007A33] text-white'
+                                    : 'border-neutral-300 bg-white text-[#0B0D0C] hover:border-[#0B0D0C]'
+                                }`}
+                              >
+                                {isPlaying ? (
+                                  <>
+                                    <Square className="w-3.5 h-3.5 fill-current" />
+                                    <span>Stop</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Play className="w-3.5 h-3.5 fill-current" />
+                                    <span>Listen</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => handleShareSong(song)}
+                              aria-label={`Share ${song.title}`}
+                              className="p-2.5 border border-neutral-200 text-neutral-500 hover:text-[#0B0D0C] hover:border-[#0B0D0C] transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center"
+                            >
+                              <Share2 className="w-4 h-4" />
+                            </button>
+
+                            {user?.isAdmin &&
+                              (confirmDeleteId === song.id ? (
+                                <button
+                                  type="button"
+                                  disabled={deletingId === song.id}
+                                  onClick={() => handleAdminDeleteSong(song)}
+                                  className="px-3 py-2.5 bg-[#CE1126] text-white text-xs font-bold min-h-[40px] whitespace-nowrap"
+                                >
+                                  {deletingId === song.id ? '...' : 'Confirm'}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(song.id)}
+                                  aria-label={`Remove ${song.title}`}
+                                  className="p-2.5 border border-neutral-200 text-neutral-500 hover:text-[#CE1126] hover:border-[#CE1126] transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              ))}
+
+                            <button
+                              type="button"
+                              disabled={votingId === song.id || alreadyVoted}
+                              onClick={() => handleVote(song.id)}
+                              className={`inline-flex items-center justify-center gap-1.5 px-5 py-2.5 text-xs font-bold tracking-wide transition-colors whitespace-nowrap min-w-[96px] min-h-[40px] ${
+                                alreadyVoted
+                                  ? 'bg-[#007A33]/10 text-[#007A33] border border-[#007A33]'
+                                  : 'bg-[#0B0D0C] hover:bg-[#007A33] text-white'
+                              }`}
+                            >
+                              {alreadyVoted ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>Voted</span>
+                                </>
+                              ) : votingId === song.id ? (
+                                <span>Voting...</span>
+                              ) : (
+                                <span>Vote</span>
+                              )}
+                            </button>
                           </div>
                         </div>
                       </div>
 
-                      {/* Votes & Action */}
-                      <div className="flex items-center justify-between md:justify-end gap-5 pl-16 md:pl-0 shrink-0">
-                        <div className="text-left md:text-right">
-                          <p className="font-mono-tabular text-lg font-bold text-[#0B0D0C]">
-                            {song.votesCount.toLocaleString()}
-                          </p>
-                          <p className="text-xs text-neutral-500">votes</p>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleShareSong(song)}
-                            aria-label={`Share ${song.title}`}
-                            className="p-2.5 border border-neutral-200 text-neutral-500 hover:text-[#0B0D0C] hover:border-[#0B0D0C] transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center"
-                          >
-                            <Share2 className="w-4 h-4" />
-                          </button>
-
-                          {user?.isAdmin &&
-                            (confirmDeleteId === song.id ? (
-                              <button
-                                type="button"
-                                disabled={deletingId === song.id}
-                                onClick={() => handleAdminDeleteSong(song)}
-                                className="px-3 py-2.5 bg-[#CE1126] text-white text-xs font-bold min-h-[40px] whitespace-nowrap"
-                              >
-                                {deletingId === song.id ? '...' : 'Confirm'}
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(song.id)}
-                                aria-label={`Remove ${song.title}`}
-                                className="p-2.5 border border-neutral-200 text-neutral-500 hover:text-[#CE1126] hover:border-[#CE1126] transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            ))}
-
-                          <button
-                            type="button"
-                            disabled={votingId === song.id || alreadyVoted}
-                            onClick={() => handleVote(song.id)}
-                            className={`inline-flex items-center justify-center gap-1.5 px-5 py-2.5 text-xs font-bold tracking-wide transition-colors whitespace-nowrap min-w-[96px] min-h-[40px] ${
-                              alreadyVoted
-                                ? 'bg-[#007A33]/10 text-[#007A33] border border-[#007A33]'
-                                : 'bg-[#0B0D0C] hover:bg-[#007A33] text-white'
-                            }`}
-                          >
-                            {alreadyVoted ? (
-                              <>
-                                <Check className="w-3.5 h-3.5" />
-                                <span>Voted</span>
-                              </>
-                            ) : votingId === song.id ? (
-                              <span>Voting...</span>
-                            ) : (
-                              <span>Vote</span>
-                            )}
-                          </button>
-                        </div>
-                      </div>
+                      {isPlaying && (
+                        <SongPlayer song={song} onClose={() => setPlayingTrack(null)} />
+                      )}
                     </div>
                   );
                 })}
@@ -957,86 +1091,120 @@ export default function App() {
                 Hit Predictions (positions 21st–25th) will appear automatically once more than 20 tracks are active on the chart.
               </div>
             ) : (
-            <div className="grid grid-cols-1 md:grid-cols-5 gap-4 pt-8">
-              {hitPredictionsList.slice(0, 5).map((song) => {
-                const alreadyVoted = Boolean(quota?.votedSongIds.includes(song.id));
-                return (
-                  <article
-                    key={song.id}
-                    className="bg-white text-[#0B0D0C] p-4 flex flex-col justify-between gap-4 border border-white/10"
-                  >
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <span className="font-display text-3xl font-extrabold text-[#CE1126] font-mono-tabular">
-                          #{song.rank}
+            <>
+              {playingTrack?.zone === 'predictions' && (
+                <div className="pt-6">
+                  <SongPlayer
+                    song={playingTrack.song}
+                    darkSurface
+                    onClose={() => setPlayingTrack(null)}
+                  />
+                </div>
+              )}
+              <div className="grid grid-cols-1 md:grid-cols-5 gap-4 pt-8">
+                {hitPredictionsList.slice(0, 5).map((song) => {
+                  const alreadyVoted = Boolean(quota?.votedSongIds.includes(song.id));
+                  const playable = Boolean(parsePlayableMedia(song.audioPreviewUrl));
+                  const isPlaying =
+                    playingTrack?.zone === 'predictions' && playingTrack.song.id === song.id;
+                  return (
+                    <article
+                      key={song.id}
+                      className="bg-white text-[#0B0D0C] p-4 flex flex-col justify-between gap-4 border border-white/10"
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between">
+                          <span className="font-display text-3xl font-extrabold text-[#CE1126] font-mono-tabular">
+                            #{song.rank}
+                          </span>
+                          {renderMovement(song)}
+                        </div>
+
+                        <CoverArt
+                          coverUrl={song.coverUrl}
+                          title={song.title}
+                          artist={song.artist}
+                          variant={song.coverVariant}
+                          className="w-full aspect-square"
+                        />
+
+                        <div className="space-y-1">
+                          <h3 className="font-display text-xl font-bold text-[#0B0D0C] leading-tight line-clamp-1">
+                            {song.title}
+                          </h3>
+                          <p className="text-xs font-semibold text-neutral-700 truncate">
+                            {song.artist}
+                          </p>
+                          <p className="text-xs text-neutral-500 truncate">
+                            {song.genre} · {song.province}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="pt-3 border-t border-neutral-200 flex items-center justify-between gap-2">
+                        <span className="font-mono-tabular text-xs font-semibold text-[#0B0D0C]">
+                          {song.votesCount.toLocaleString()} votes
                         </span>
-                        {renderMovement(song)}
-                      </div>
-
-                      <CoverArt
-                        coverUrl={song.coverUrl}
-                        title={song.title}
-                        artist={song.artist}
-                        variant={song.coverVariant}
-                        className="w-full aspect-square"
-                      />
-
-                      <div className="space-y-1">
-                        <h3 className="font-display text-xl font-bold text-[#0B0D0C] leading-tight line-clamp-1">
-                          {song.title}
-                        </h3>
-                        <p className="text-xs font-semibold text-neutral-700 truncate">
-                          {song.artist}
-                        </p>
-                        <p className="text-xs text-neutral-500 truncate">
-                          {song.genre} · {song.province}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="pt-3 border-t border-neutral-200 flex items-center justify-between gap-2">
-                      <span className="font-mono-tabular text-xs font-semibold text-[#0B0D0C]">
-                        {song.votesCount.toLocaleString()} votes
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        {user?.isAdmin &&
-                          (confirmDeleteId === song.id ? (
+                        <div className="flex items-center gap-1.5">
+                          {playable && (
                             <button
                               type="button"
-                              disabled={deletingId === song.id}
-                              onClick={() => handleAdminDeleteSong(song)}
-                              className="px-2.5 py-2 bg-[#CE1126] text-white text-xs font-bold min-h-[40px] whitespace-nowrap"
+                              onClick={() => togglePlay(song, 'predictions')}
+                              aria-label={
+                                isPlaying ? `Stop ${song.title}` : `Listen to ${song.title}`
+                              }
+                              className={`p-2 border transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center ${
+                                isPlaying
+                                  ? 'bg-[#007A33] border-[#007A33] text-white'
+                                  : 'border-neutral-300 text-[#0B0D0C] hover:border-[#0B0D0C]'
+                              }`}
                             >
-                              {deletingId === song.id ? '...' : 'Confirm'}
+                              {isPlaying ? (
+                                <Square className="w-3.5 h-3.5 fill-current" />
+                              ) : (
+                                <Play className="w-3.5 h-3.5 fill-current" />
+                              )}
                             </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(song.id)}
-                              aria-label={`Remove ${song.title}`}
-                              className="p-2 border border-neutral-200 text-neutral-500 hover:text-[#CE1126] hover:border-[#CE1126] min-h-[40px] min-w-[40px] flex items-center justify-center"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          ))}
-                        <button
-                          type="button"
-                          disabled={votingId === song.id || alreadyVoted}
-                          onClick={() => handleVote(song.id)}
-                          className={`px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap min-h-[40px] ${
-                            alreadyVoted
-                              ? 'bg-[#007A33]/10 text-[#007A33] border border-[#007A33]'
-                              : 'bg-[#007A33] hover:bg-[#006228] text-white'
-                          }`}
-                        >
-                          {alreadyVoted ? 'Voted' : 'Vote'}
-                        </button>
+                          )}
+                          {user?.isAdmin &&
+                            (confirmDeleteId === song.id ? (
+                              <button
+                                type="button"
+                                disabled={deletingId === song.id}
+                                onClick={() => handleAdminDeleteSong(song)}
+                                className="px-2.5 py-2 bg-[#CE1126] text-white text-xs font-bold min-h-[40px] whitespace-nowrap"
+                              >
+                                {deletingId === song.id ? '...' : 'Confirm'}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(song.id)}
+                                aria-label={`Remove ${song.title}`}
+                                className="p-2 border border-neutral-200 text-neutral-500 hover:text-[#CE1126] hover:border-[#CE1126] min-h-[40px] min-w-[40px] flex items-center justify-center"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            ))}
+                          <button
+                            type="button"
+                            disabled={votingId === song.id || alreadyVoted}
+                            onClick={() => handleVote(song.id)}
+                            className={`px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap min-h-[40px] ${
+                              alreadyVoted
+                                ? 'bg-[#007A33]/10 text-[#007A33] border border-[#007A33]'
+                                : 'bg-[#007A33] hover:bg-[#006228] text-white'
+                            }`}
+                          >
+                            {alreadyVoted ? 'Voted' : 'Vote'}
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </>
             )}
           </div>
         </section>
