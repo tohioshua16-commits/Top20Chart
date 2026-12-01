@@ -7,6 +7,7 @@ export interface UserProfile {
   inviteCode: string;
   invitedCount: number;
   isProTier: boolean;
+  isAdmin: boolean;
   createdAt: string;
 }
 

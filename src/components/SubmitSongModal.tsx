@@ -71,7 +71,10 @@ export function SubmitSongModal({
 
   if (!open) return null;
 
-  const remainingSubmissions = quota
+  const isAdmin = Boolean(user?.isAdmin);
+  const remainingSubmissions = isAdmin
+    ? 999999
+    : quota
     ? Math.max(0, quota.submissionsLimit - quota.submissionsUsed)
     : 1;
 
@@ -129,14 +132,14 @@ export function SubmitSongModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="submit-song-title"
     >
       <div className="w-full max-w-lg bg-white text-[#0B0D0C] border border-[#0B0D0C] overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 bg-[#0B0D0C] text-white">
-          <h2 id="submit-song-title" className="font-display text-2xl font-bold tracking-tight">
+        <div className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-6 sm:py-4 bg-[#0B0D0C] text-white">
+          <h2 id="submit-song-title" className="font-display text-xl sm:text-2xl font-bold tracking-tight">
             Submit a Song to the Chart
           </h2>
           <button
@@ -146,13 +149,13 @@ export function SubmitSongModal({
               onClose();
             }}
             aria-label="Close submission modal"
-            className="p-2 text-white/80 hover:text-white transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center"
+            className="p-2 text-white/80 hover:text-white transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-6 space-y-5 max-h-[85vh] overflow-y-auto">
+        <div className="p-4 sm:p-6 space-y-5 max-h-[85vh] overflow-y-auto">
           {createdSong ? (
             <div className="space-y-4">
               <div className="p-4 bg-[#007A33]/10 border border-[#007A33] text-[#0B0D0C]">
@@ -186,27 +189,47 @@ export function SubmitSongModal({
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setCreatedSong(null);
-                  onClose();
-                }}
-                className="w-full py-2.5 px-4 bg-[#007A33] text-white text-sm font-bold hover:bg-[#006228] transition-colors"
-              >
-                Done
-              </button>
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                {(isAdmin || remainingSubmissions > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreatedSong(null);
+                      setError(null);
+                    }}
+                    className="flex-1 py-2.5 px-4 border border-[#0B0D0C] bg-white text-[#0B0D0C] text-sm font-bold hover:bg-neutral-100 transition-colors min-h-[42px]"
+                  >
+                    Add Another Song
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatedSong(null);
+                    onClose();
+                  }}
+                  className="flex-1 py-2.5 px-4 bg-[#007A33] text-white text-sm font-bold hover:bg-[#006228] transition-colors min-h-[42px]"
+                >
+                  Done
+                </button>
+              </div>
             </div>
           ) : (
             <>
-              <div className="flex items-center justify-between text-xs text-neutral-600 border-b border-neutral-200 pb-3">
+              <div className="flex items-center justify-between gap-3 text-xs text-neutral-600 border-b border-neutral-200 pb-3">
                 <span>
-                  {user
-                    ? `Weekly Allowance: ${quota?.submissionsUsed ?? 0} of ${quota?.submissionsLimit ?? 1} used`
-                    : 'Sign in with Gmail to submit 1 song per week'}
+                  {!user
+                    ? 'Sign in with Gmail to submit 1 song per week'
+                    : isAdmin
+                    ? `Submitted this week: ${quota?.submissionsUsed ?? 0}`
+                    : `Weekly Allowance: ${quota?.submissionsUsed ?? 0} of ${quota?.submissionsLimit ?? 1} used`}
                 </span>
-                <span className="font-mono-tabular font-semibold text-[#007A33]">
-                  {user?.isProTier ? 'Pro Tier · 3/week' : 'Standard · 1/week'}
+                <span className="font-mono-tabular font-semibold text-[#007A33] whitespace-nowrap">
+                  {isAdmin
+                    ? 'Admin · Unlimited'
+                    : user?.isProTier
+                    ? 'Pro Tier · 3/week'
+                    : 'Standard · 1/week'}
                 </span>
               </div>
 
@@ -338,12 +361,12 @@ export function SubmitSongModal({
 
                 <button
                   type="submit"
-                  disabled={submitting || (user !== null && remainingSubmissions === 0)}
+                  disabled={submitting || (user !== null && !isAdmin && remainingSubmissions === 0)}
                   className="w-full py-3 px-6 bg-[#007A33] hover:bg-[#006228] disabled:opacity-50 text-white text-sm font-bold tracking-wide transition-colors min-h-[44px]"
                 >
                   {!user
                     ? 'Sign In with Gmail to Submit'
-                    : remainingSubmissions === 0
+                    : !isAdmin && remainingSubmissions === 0
                     ? 'Weekly Submission Limit Reached'
                     : submitting
                     ? 'Submitting Track...'

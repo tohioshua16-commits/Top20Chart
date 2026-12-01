@@ -373,6 +373,9 @@ export default function App() {
                     <>
                       <span>
                         Signed in as <strong className="text-white">@{user.username}</strong>
+                        {user.isAdmin && (
+                          <strong className="ml-2 text-[#22c55e]">· Admin (Unlimited Songs)</strong>
+                        )}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono-tabular">

@@ -179,7 +179,11 @@ export function ProfileSection({
                   Weekly Activity · {quota?.weekKey}
                 </p>
                 <h3 className="mt-1 font-display text-2xl font-bold text-[#0B0D0C]">
-                  {user.isProTier ? '1,000+ Points Pro Tier' : 'Standard Fan Tier'}
+                  {user.isAdmin
+                    ? 'Admin Account · Unlimited Songs'
+                    : user.isProTier
+                    ? '1,000+ Points Pro Tier'
+                    : 'Standard Fan Tier'}
                 </h3>
               </div>
 
@@ -208,19 +212,24 @@ export function ProfileSection({
                   <div className="flex justify-between text-sm mb-1.5">
                     <span className="font-medium text-neutral-700">Weekly Song Submissions</span>
                     <span className="font-mono-tabular font-semibold text-[#0B0D0C]">
-                      {quota?.submissionsUsed ?? 0} / {quota?.submissionsLimit ?? 1}
+                      {user.isAdmin
+                        ? `${quota?.submissionsUsed ?? 0} / Unlimited`
+                        : `${quota?.submissionsUsed ?? 0} / ${quota?.submissionsLimit ?? 1}`}
                     </span>
                   </div>
                   <div className="w-full h-2 bg-neutral-200">
                     <div
                       className="h-full bg-[#007A33] transition-all duration-300"
                       style={{
-                        width: `${Math.min(
-                          100,
-                          Math.round(
-                            ((quota?.submissionsUsed ?? 0) / (quota?.submissionsLimit ?? 1)) * 100
-                          )
-                        )}%`,
+                        width: user.isAdmin
+                          ? '100%'
+                          : `${Math.min(
+                              100,
+                              Math.round(
+                                ((quota?.submissionsUsed ?? 0) / (quota?.submissionsLimit ?? 1)) *
+                                  100
+                              )
+                            )}%`,
                       }}
                     />
                   </div>

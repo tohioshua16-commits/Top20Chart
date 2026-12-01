@@ -13,6 +13,7 @@ create table if not exists public.profiles (
   invite_code text not null unique,
   invited_by uuid references public.profiles(id) on delete set null,
   invited_count integer not null default 0,
+  is_admin boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -59,6 +60,8 @@ create table if not exists public.referrals (
 
 alter table public.songs alter column submitted_by drop not null;
 alter table public.referrals add column if not exists invited_username text not null default 'fan';
+alter table public.profiles add column if not exists is_admin boolean not null default false;
+update public.profiles set is_admin = true where lower(email) = 'maljosh16@gmail.com';
 
 -- Enable Row Level Security
 alter table public.profiles enable row level security;
@@ -134,8 +137,15 @@ begin
 
   gen_invite := upper(left(regexp_replace(final_username, '[^a-zA-Z0-9]', '', 'g'), 4) || left(replace(new.id::text, '-', ''), 4));
 
-  insert into public.profiles (id, email, username, avatar_url, invite_code)
-  values (new.id, raw_email, final_username, raw_avatar, gen_invite)
+  insert into public.profiles (id, email, username, avatar_url, invite_code, is_admin)
+  values (
+    new.id,
+    raw_email,
+    final_username,
+    raw_avatar,
+    gen_invite,
+    (raw_email = 'maljosh16@gmail.com')
+  )
   on conflict (id) do nothing;
 
   if raw_invite <> '' then
@@ -168,6 +178,29 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute procedure public.handle_new_user();
+
+create or replace function public.protect_profile_privileged_fields()
+returns trigger
+language plpgsql
+as $$
+begin
+  if current_setting('role', true) = 'authenticated' then
+    new.email := old.email;
+    new.points := old.points;
+    new.invite_code := old.invite_code;
+    new.invited_by := old.invited_by;
+    new.invited_count := old.invited_count;
+    new.is_admin := old.is_admin;
+  end if;
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
+drop trigger if exists protect_profile_fields_before_update on public.profiles;
+create trigger protect_profile_fields_before_update
+  before update on public.profiles
+  for each row execute procedure public.protect_profile_privileged_fields();
 
 -- Helper: ISO Week Key (YYYY-Www)
 create or replace function public.current_week_key()
@@ -251,7 +284,6 @@ as $$
       row_number() over (order by s.votes_count desc, s.created_at asc) as pos
     from public.songs s
     where s.status = 'active'
-    limit 100
   )
   select
     r.id,
@@ -313,7 +345,6 @@ as $$
       row_number() over (order by s.votes_count desc, s.created_at asc) as pos
     from public.songs s
     where s.status = 'active'
-    limit 100
   )
   select
     r.id,
@@ -382,7 +413,7 @@ begin
 end;
 $$;
 
--- Atomic Weekly Song Submission (1/week standard, 3/week at 1000+ points)
+-- Atomic Weekly Song Submission (1/week standard, 3/week at 1000+ points, unlimited for Admin)
 create or replace function public.submit_chart_song(
   p_title text,
   p_artist text,
@@ -394,11 +425,14 @@ create or replace function public.submit_chart_song(
 returns uuid
 language plpgsql
 security definer
+set search_path = public
 as $$
 declare
   uid uuid := auth.uid();
   wk text := public.current_week_key();
   user_points integer;
+  user_is_admin boolean := false;
+  user_email text := '';
   sub_limit integer;
   used_subs integer;
   new_song_id uuid;
@@ -407,19 +441,25 @@ begin
     raise exception 'Sign in with Gmail to submit a song.';
   end if;
 
-  select points into user_points from public.profiles where id = uid;
+  select points, is_admin, lower(email)
+  into user_points, user_is_admin, user_email
+  from public.profiles
+  where id = uid;
+
   if user_points is null then
     raise exception 'Complete your profile before submitting a song.';
   end if;
 
-  sub_limit := case when user_points >= 1000 then 3 else 1 end;
+  if not coalesce(user_is_admin, false) and user_email <> 'maljosh16@gmail.com' then
+    sub_limit := case when user_points >= 1000 then 3 else 1 end;
 
-  select count(*) into used_subs
-  from public.songs
-  where submitted_by = uid and week_key = wk;
+    select count(*) into used_subs
+    from public.songs
+    where submitted_by = uid and week_key = wk;
 
-  if used_subs >= sub_limit then
-    raise exception 'Weekly submission limit reached (% / %).', used_subs, sub_limit;
+    if used_subs >= sub_limit then
+      raise exception 'Weekly submission limit reached (% / %).', used_subs, sub_limit;
+    end if;
   end if;
 
   insert into public.songs (
@@ -521,4 +561,6 @@ begin
       ('Konedobu Bounce', 'Lani Beats', 'Tok Pisin Hip-Hop', 'NCD · Port Moresby', 5, '2026-W01', 240, null, 30, 1);
   end if;
 end $$;
+
+notify pgrst, 'reload schema';
 

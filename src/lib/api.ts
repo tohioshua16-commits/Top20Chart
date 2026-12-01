@@ -176,6 +176,7 @@ async function fetchSupabaseSession(): Promise<AuthSessionResponse> {
 
   const points = Number(profile.points || 0);
   const isProTier = points >= 1000;
+  const isAdmin = Boolean(profile.is_admin) || email === 'maljosh16@gmail.com';
   const user: UserProfile = {
     id: String(profile.id),
     email: String(profile.email),
@@ -185,6 +186,7 @@ async function fetchSupabaseSession(): Promise<AuthSessionResponse> {
     inviteCode: String(profile.invite_code),
     invitedCount: Number(profile.invited_count || 0),
     isProTier,
+    isAdmin,
     createdAt: String(profile.created_at),
   };
 
@@ -193,7 +195,7 @@ async function fetchSupabaseSession(): Promise<AuthSessionResponse> {
     votesUsed: votesData?.length || 0,
     votesLimit: isProTier ? 5 : 2,
     submissionsUsed: subsData?.length || 0,
-    submissionsLimit: isProTier ? 3 : 1,
+    submissionsLimit: isAdmin ? 999999 : isProTier ? 3 : 1,
     votedSongIds: (votesData || []).map((v) => String(v.song_id)),
     submittedSongsThisWeek: (subsData || []).map((s) => ({
       id: String(s.id),

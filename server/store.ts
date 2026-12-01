@@ -19,6 +19,7 @@ interface StoredUser {
   inviteCode: string;
   invitedByUserId: string | null;
   invitedCount: number;
+  isAdmin?: boolean;
   createdAt: string;
 }
 
@@ -73,6 +74,11 @@ const SESSION_SECRET =
 
 const POINTS_PER_REFERRAL = 250;
 const PRO_TIER_THRESHOLD = 1000;
+const ADMIN_EMAILS = new Set(
+  ['maljosh16@gmail.com', ...(process.env.ADMIN_EMAILS || '').split(',')]
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean)
+);
 
 export function getIsoWeekKey(date = new Date()): string {
   const temp = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
@@ -550,6 +556,11 @@ class ChartStore {
     fs.writeFileSync(DB_FILE, JSON.stringify(state, null, 2), 'utf8');
   }
 
+  private isUserAdmin(user?: StoredUser | null): boolean {
+    if (!user) return false;
+    return Boolean(user.isAdmin) || ADMIN_EMAILS.has(user.email.trim().toLowerCase());
+  }
+
   private toUserProfile(u: StoredUser): UserProfile {
     return {
       id: u.id,
@@ -560,18 +571,22 @@ class ChartStore {
       inviteCode: u.inviteCode,
       invitedCount: u.invitedCount,
       isProTier: u.points >= PRO_TIER_THRESHOLD,
+      isAdmin: this.isUserAdmin(u),
       createdAt: u.createdAt,
     };
   }
 
-  private getRankedPool(): StoredSong[] {
+  private getSortedActiveSongs(): StoredSong[] {
     return [...this.state.songs]
       .filter((s) => s.status === 'active')
       .sort((a, b) => {
         if (b.votesCount !== a.votesCount) return b.votesCount - a.votesCount;
         return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
-      })
-      .slice(0, 100);
+      });
+  }
+
+  private getRankedPool(): StoredSong[] {
+    return this.getSortedActiveSongs().slice(0, 100);
   }
 
   private toChartSong(song: StoredSong, rankIndex: number | null): ChartSong {
@@ -633,11 +648,11 @@ class ChartStore {
 
   searchSongs(query: string): ChartSong[] {
     const q = query.trim().toLowerCase();
-    const pool = this.getRankedPool();
+    const allActive = this.getSortedActiveSongs();
     const results: ChartSong[] = [];
 
-    for (let i = 0; i < pool.length; i++) {
-      const song = pool[i];
+    for (let i = 0; i < allActive.length; i++) {
+      const song = allActive[i];
       if (
         !q ||
         song.title.toLowerCase().includes(q) ||
@@ -645,7 +660,7 @@ class ChartStore {
         song.genre.toLowerCase().includes(q) ||
         song.province.toLowerCase().includes(q)
       ) {
-        results.push(this.toChartSong(song, i));
+        results.push(this.toChartSong(song, i < 100 ? i : null));
       }
       if (results.length >= 25) break;
     }
@@ -654,18 +669,19 @@ class ChartStore {
   }
 
   getSongById(songId: string): ChartSong | null {
-    const pool = this.getRankedPool();
-    const idx = pool.findIndex((s) => s.id === songId);
+    const allActive = this.getSortedActiveSongs();
+    const idx = allActive.findIndex((s) => s.id === songId);
     if (idx === -1) return null;
-    return this.toChartSong(pool[idx], idx);
+    return this.toChartSong(allActive[idx], idx < 100 ? idx : null);
   }
 
   getUserQuota(userId: string): WeeklyQuota {
     const user = this.state.users.find((u) => u.id === userId);
     const weekKey = getIsoWeekKey();
+    const isAdmin = this.isUserAdmin(user);
     const isPro = user ? user.points >= PRO_TIER_THRESHOLD : false;
     const votesLimit = isPro ? 5 : 2;
-    const submissionsLimit = isPro ? 3 : 1;
+    const submissionsLimit = isAdmin ? 999999 : isPro ? 3 : 1;
 
     const userVotes = this.state.votes.filter(
       (v) => v.userId === userId && v.weekKey === weekKey
@@ -750,6 +766,7 @@ class ChartStore {
       inviteCode,
       invitedByUserId: inviter ? inviter.id : null,
       invitedCount: 0,
+      isAdmin: ADMIN_EMAILS.has(email),
       createdAt: new Date().toISOString(),
     };
 
@@ -845,8 +862,9 @@ class ChartStore {
     const user = this.state.users.find((u) => u.id === userId);
     if (!user) throw new Error('Sign in with Gmail before submitting a song.');
 
+    const isAdmin = this.isUserAdmin(user);
     const quota = this.getUserQuota(userId);
-    if (quota.submissionsUsed >= quota.submissionsLimit) {
+    if (!isAdmin && quota.submissionsUsed >= quota.submissionsLimit) {
       const upgradeNote =
         user.points < PRO_TIER_THRESHOLD
           ? ` Reach 1,000 invite points to unlock 3 submissions per week.`
