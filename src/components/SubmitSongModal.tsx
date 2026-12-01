@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { X, Upload, Copy, Check } from 'lucide-react';
+import { X, Upload, Copy, Check, Music } from 'lucide-react';
 import { chartApi, resizeImageFileToDataUrl } from '../lib/api';
 import type { ChartSong, UserProfile, WeeklyQuota } from '../types/chart';
 
@@ -61,6 +61,8 @@ export function SubmitSongModal({
   const [genre, setGenre] = useState(GENRES[0]);
   const [province, setProvince] = useState(PROVINCES[0]);
   const [audioPreviewUrl, setAudioPreviewUrl] = useState('');
+  const [uploadedMediaName, setUploadedMediaName] = useState('');
+  const [uploadingMedia, setUploadingMedia] = useState(false);
   const [coverUrl, setCoverUrl] = useState('');
   const [initialVotes, setInitialVotes] = useState('1');
   const [error, setError] = useState<string | null>(null);
@@ -86,6 +88,26 @@ export function SubmitSongModal({
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to process cover image.');
+    }
+  }
+
+  async function handleMediaUpload(files: FileList | null) {
+    const file = files?.[0];
+    if (!file) return;
+    if (!user) {
+      onRequireAuth();
+      return;
+    }
+    setError(null);
+    setUploadingMedia(true);
+    try {
+      const res = await chartApi.uploadMedia(file);
+      setAudioPreviewUrl(res.url);
+      setUploadedMediaName(file.name);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to upload audio or video file.');
+    } finally {
+      setUploadingMedia(false);
     }
   }
 
@@ -115,6 +137,7 @@ export function SubmitSongModal({
       setTitle('');
       setArtist('');
       setAudioPreviewUrl('');
+      setUploadedMediaName('');
       setCoverUrl('');
       setInitialVotes('1');
     } catch (err) {
@@ -313,20 +336,64 @@ export function SubmitSongModal({
                   </div>
                 </div>
 
-                <div>
-                  <label htmlFor="song-link" className="block text-sm font-semibold mb-1.5">
-                    Listen / Stream Link (Optional)
+                <div className="space-y-2.5">
+                  <label htmlFor="song-link" className="block text-sm font-semibold">
+                    Audio / Video Clip (Optional)
                   </label>
-                  <input
-                    id="song-link"
-                    type="url"
-                    value={audioPreviewUrl}
-                    onChange={(e) => setAudioPreviewUrl(e.target.value)}
-                    placeholder="https://youtube.com/watch?v=... or Spotify / SoundCloud / Audiomack / .mp3"
-                    className="w-full px-3.5 py-2.5 border border-neutral-300 text-sm focus:outline-none focus:border-[#0B0D0C]"
-                  />
-                  <p className="mt-1 text-xs text-neutral-500">
-                    Paste a YouTube, Spotify, SoundCloud, Audiomack, or direct .mp3 link so fans can listen directly on the chart.
+
+                  {uploadedMediaName ? (
+                    <div className="p-3 bg-[#007A33]/10 border border-[#007A33] flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Music className="w-4 h-4 text-[#007A33] shrink-0" />
+                        <span className="text-xs font-semibold text-[#0B0D0C] truncate">
+                          {uploadedMediaName}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUploadedMediaName('');
+                          setAudioPreviewUrl('');
+                        }}
+                        className="text-xs font-bold text-[#CE1126] hover:underline shrink-0"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <input
+                        id="song-link"
+                        type="url"
+                        value={audioPreviewUrl}
+                        onChange={(e) => setAudioPreviewUrl(e.target.value)}
+                        placeholder="https://... (.mp3, .mp4, YouTube, SoundCloud, Audiomack, Spotify)"
+                        className="w-full px-3.5 py-2.5 border border-neutral-300 text-sm focus:outline-none focus:border-[#0B0D0C]"
+                      />
+                      <div className="flex flex-wrap items-center gap-3">
+                        <label className="inline-flex items-center gap-2 px-3.5 py-2 border border-neutral-300 text-xs font-semibold cursor-pointer hover:bg-neutral-50">
+                          <Upload className="w-4 h-4" />
+                          <span>
+                            {uploadingMedia
+                              ? 'Uploading Song / Video...'
+                              : 'Upload MP3 / Audio or MP4 Video Clip'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="audio/*,video/*,.mp3,.m4a,.wav,.ogg,.aac,.flac,.mp4,.webm,.mov"
+                            disabled={uploadingMedia}
+                            onChange={(e) => handleMediaUpload(e.target.files)}
+                            className="sr-only"
+                          />
+                        </label>
+                        <span className="text-xs text-neutral-500">Max 25 MB</span>
+                      </div>
+                    </>
+                  )}
+
+                  <p className="text-xs text-neutral-500">
+                    Uploaded files and direct .mp3 / .mp4 links play in the website&apos;s own
+                    Music &amp; Video Players with no external apps required.
                   </p>
                 </div>
 
@@ -387,7 +454,11 @@ export function SubmitSongModal({
 
                 <button
                   type="submit"
-                  disabled={submitting || (user !== null && !isAdmin && remainingSubmissions === 0)}
+                  disabled={
+                    submitting ||
+                    uploadingMedia ||
+                    (user !== null && !isAdmin && remainingSubmissions === 0)
+                  }
                   className="w-full py-3 px-6 bg-[#007A33] hover:bg-[#006228] disabled:opacity-50 text-white text-sm font-bold tracking-wide transition-colors min-h-[44px]"
                 >
                   {!user

@@ -393,6 +393,74 @@ export const chartApi = {
     });
   },
 
+  uploadMedia: async (file: File): Promise<{ url: string }> => {
+    const ext = file.name.includes('.') ? file.name.slice(file.name.lastIndexOf('.')).toLowerCase() : '';
+    const allowedExts = [
+      '.mp3',
+      '.m4a',
+      '.wav',
+      '.ogg',
+      '.aac',
+      '.flac',
+      '.opus',
+      '.mp4',
+      '.webm',
+      '.mov',
+      '.m4v',
+    ];
+    if (!allowedExts.includes(ext)) {
+      throw new Error(
+        'Please select an audio file (MP3, M4A, WAV, OGG, AAC) or video clip (MP4, WebM, MOV).'
+      );
+    }
+    if (file.size > 25 * 1024 * 1024) {
+      throw new Error('Audio or video file must be 25 MB or smaller.');
+    }
+
+    if (isSupabaseConfigured && supabase) {
+      const { data: authData } = await supabase.auth.getUser();
+      if (!authData.user) {
+        throw new Error('Sign in with Gmail before uploading media.');
+      }
+      const objectPath = `${authData.user.id}/${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}${ext}`;
+      const { error } = await supabase.storage.from('chart-media').upload(objectPath, file, {
+        contentType: file.type || undefined,
+        upsert: false,
+      });
+      if (error) {
+        if (/bucket/i.test(error.message) || /security|policy/i.test(error.message)) {
+          throw new Error(
+            'Media storage is not set up in Supabase yet. Run the updated supabase/schema.sql in Supabase SQL Editor, or paste an audio/video link instead.'
+          );
+        }
+        throw new Error(error.message);
+      }
+      const { data: publicUrlData } = supabase.storage.from('chart-media').getPublicUrl(objectPath);
+      return { url: publicUrlData.publicUrl };
+    }
+
+    const headers: Record<string, string> = {
+      'Content-Type': file.type || 'application/octet-stream',
+      'x-file-name': file.name,
+    };
+    if (authToken) {
+      headers.Authorization = `Bearer ${authToken}`;
+    }
+    const res = await fetch('/api/media/upload', {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: file,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error((data as { error?: string }).error || 'Unable to upload audio or video file.');
+    }
+    return { url: String((data as { url?: string }).url || '') };
+  },
+
   adminDeleteSong: async (songId: string): Promise<{ charts: PublicChartResponse }> => {
     if (isSupabaseConfigured && supabase) {
       const { data, error } = await supabase.rpc('admin_delete_song', { target_song_id: songId });

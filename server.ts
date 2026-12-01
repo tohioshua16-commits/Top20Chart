@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import express, { type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -7,6 +8,20 @@ import { chartStore, verifySessionToken } from './server/store.ts';
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === 'production';
+const MEDIA_DIR = path.resolve(process.cwd(), '.data', 'media');
+const ALLOWED_MEDIA_MIME: Record<string, string> = {
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.aac': 'audio/aac',
+  '.flac': 'audio/flac',
+  '.opus': 'audio/opus',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.m4v': 'video/mp4',
+};
 
 app.use(express.json({ limit: '1mb' }));
 
@@ -223,6 +238,98 @@ app.get('/api/referrals', (req, res) => {
     return;
   }
   res.json({ referrals: chartStore.getReferrals(userId) });
+});
+
+// Upload an audio or video clip for direct website playback
+app.post(
+  '/api/media/upload',
+  express.raw({ type: '*/*', limit: '26mb' }),
+  (req, res) => {
+    const userId = getAuthenticatedUserId(req);
+    if (!userId) {
+      res.status(401).json({ error: 'Please sign in with Gmail before uploading media.' });
+      return;
+    }
+
+    const rawName = String(req.headers['x-file-name'] || '').trim();
+    const ext = path.extname(rawName).toLowerCase();
+    if (!ALLOWED_MEDIA_MIME[ext]) {
+      res.status(400).json({
+        error: 'Unsupported file type. Upload MP3, M4A, WAV, OGG, AAC, FLAC, MP4, WebM, or MOV.',
+      });
+      return;
+    }
+
+    const body = req.body;
+    if (!Buffer.isBuffer(body) || body.length === 0) {
+      res.status(400).json({ error: 'Uploaded file is empty.' });
+      return;
+    }
+    if (body.length > 25 * 1024 * 1024) {
+      res.status(400).json({ error: 'File must be 25 MB or smaller.' });
+      return;
+    }
+
+    fs.mkdirSync(MEDIA_DIR, { recursive: true });
+    const storedName = `${crypto.randomUUID()}${ext}`;
+    fs.writeFileSync(path.join(MEDIA_DIR, storedName), body);
+
+    res.status(201).json({ url: `/api/media/${storedName}` });
+  }
+);
+
+// Stream uploaded audio/video with HTTP Range support for mobile seeking
+app.get('/api/media/:filename', (req, res) => {
+  const filename = String(req.params.filename || '');
+  if (!/^[a-f0-9-]+\.(mp3|m4a|wav|ogg|aac|flac|opus|mp4|webm|mov|m4v)$/i.test(filename)) {
+    res.status(404).end();
+    return;
+  }
+
+  const filePath = path.join(MEDIA_DIR, filename);
+  if (!fs.existsSync(filePath)) {
+    res.status(404).end();
+    return;
+  }
+
+  const ext = path.extname(filename).toLowerCase();
+  const contentType = ALLOWED_MEDIA_MIME[ext] || 'application/octet-stream';
+  const stat = fs.statSync(filePath);
+  const fileSize = stat.size;
+  const range = req.headers.range;
+
+  if (range) {
+    const parts = range.replace(/bytes=/, '').split('-');
+    const start = Number.parseInt(parts[0] || '0', 10);
+    const end = parts[1] ? Number.parseInt(parts[1], 10) : fileSize - 1;
+    if (
+      !Number.isFinite(start) ||
+      !Number.isFinite(end) ||
+      start < 0 ||
+      end >= fileSize ||
+      start > end
+    ) {
+      res.status(416).set('Content-Range', `bytes */${fileSize}`).end();
+      return;
+    }
+    res.status(206).set({
+      'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+      'Accept-Ranges': 'bytes',
+      'Content-Length': String(end - start + 1),
+      'Content-Type': contentType,
+      'Cache-Control': 'public, max-age=31536000',
+    });
+    fs.createReadStream(filePath, { start, end }).pipe(res);
+    return;
+  }
+
+  res.set({
+    'Content-Length': String(fileSize),
+    'Accept-Ranges': 'bytes',
+    'Content-Type': contentType,
+    'Cache-Control': 'public, max-age=31536000',
+  });
+  fs.createReadStream(filePath).pipe(res);
 });
 
 // Get website rating summary

@@ -691,6 +691,27 @@ grant execute on function public.redeem_invite_code(text) to authenticated;
 grant execute on function public.get_site_ratings() to anon, authenticated;
 grant execute on function public.submit_site_rating(integer, text) to authenticated;
 
+-- 6. Media Storage Bucket (MP3/M4A/WAV songs & MP4/WebM/MOV video clips up to 25 MB)
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('chart-media', 'chart-media', true, 26214400)
+on conflict (id) do update
+set public = true,
+    file_size_limit = 26214400;
+
+drop policy if exists "Public can stream chart media" on storage.objects;
+create policy "Public can stream chart media"
+  on storage.objects for select
+  using (bucket_id = 'chart-media');
+
+drop policy if exists "Signed in users can upload chart media" on storage.objects;
+create policy "Signed in users can upload chart media"
+  on storage.objects for insert
+  to authenticated
+  with check (
+    bucket_id = 'chart-media'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
 -- Seed initial 30 tracks only if songs table is empty
 do $$
 begin
